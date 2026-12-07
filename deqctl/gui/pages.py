@@ -1084,3 +1084,198 @@ class LabPage(Page):
                     self.diff_out.appendPlainText(f"  offset {i:4d} (0x{i:03X}): {x} -> {y}")
 
         run_bg(self.app.client.read_preset, 0, on_done=ok, on_error=lambda m: error(self, m))
+
+
+# ====================================================================== SETUP WIZARD
+
+class WizardPage(Page):
+    title = "SETUP WIZARD"
+    subtitle = ("Answer a few questions about how you use the DEQ2496. You'll see every change before "
+                "anything is sent, and you can undo it afterwards.")
+
+    def __init__(self, app):
+        super().__init__(app)
+        from .. import wizard as W
+        self.W = W
+        self.answers: dict = {"purpose": "hifi"}
+        self.undo = None
+        self.plan = None
+        body = QHBoxLayout()
+        self.form_host = QWidget()
+        self.form = QVBoxLayout(self.form_host)
+        self.form.setAlignment(Qt.AlignTop)
+        left = scroll(self.form_host)
+        left.setMinimumWidth(520)
+        body.addWidget(left, 1)
+        right = QVBoxLayout()
+        self.plan_title = QLabel("")
+        self.plan_title.setObjectName("h2")
+        self.plan_title.setWordWrap(True)
+        right.addWidget(self.plan_title)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Setting", "New value", "Why"])
+        self.table.verticalHeader().hide()
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        right.addWidget(self.table, 2)
+        self.manual = QPlainTextEdit()
+        self.manual.setReadOnly(True)
+        self.manual.setMaximumHeight(170)
+        right.addWidget(QLabel("Then, on the unit itself:"))
+        right.addWidget(self.manual, 1)
+        self.bar = QProgressBar()
+        self.bar.hide()
+        right.addWidget(self.bar)
+        act = QHBoxLayout()
+        self.undo_btn = QPushButton("Undo wizard")
+        self.undo_btn.setEnabled(False)
+        self.undo_btn.clicked.connect(self.do_undo)
+        self.apply_btn = QPushButton("Apply to unit")
+        self.apply_btn.setObjectName("primary")
+        self.apply_btn.clicked.connect(self.do_apply)
+        act.addWidget(self.undo_btn)
+        act.addStretch(1)
+        act.addWidget(self.apply_btn)
+        right.addLayout(act)
+        body.addLayout(right, 1)
+        self.outer.addLayout(body, 1)
+        self.rebuild()
+
+    # -- form
+    def rebuild(self):
+        while self.form.count():
+            it = self.form.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        for q in self.W.visible_questions(self.answers):
+            box = QGroupBox()
+            v = QVBoxLayout(box)
+            t = QLabel(q["text"])
+            t.setObjectName("h2")
+            t.setWordWrap(True)
+            v.addWidget(t)
+            if q.get("help"):
+                v.addWidget(dim(q["help"]))
+            qid = q["id"]
+            if q["kind"] == "choice":
+                cur = self.answers.setdefault(qid, q["choices"][0]["value"])
+                for ch in q["choices"]:
+                    rb = QRadioButton(ch["label"])
+                    rb.setChecked(ch["value"] == cur)
+                    rb.toggled.connect(lambda on, qid=qid, val=ch["value"]: on and self.answer(qid, val))
+                    v.addWidget(rb)
+                    if ch.get("help"):
+                        h = dim("      " + ch["help"])
+                        v.addWidget(h)
+            elif q["kind"] == "bool":
+                cur = self.answers.setdefault(qid, q.get("default", False))
+                row = QHBoxLayout()
+                for label, val in (("Yes", True), ("No", False)):
+                    rb = QRadioButton(label)
+                    rb.setChecked(cur == val)
+                    rb.toggled.connect(lambda on, qid=qid, val=val: on and self.answer(qid, val))
+                    row.addWidget(rb)
+                row.addStretch(1)
+                v.addLayout(row)
+            elif q["kind"] == "distance":
+                cur = self.answers.setdefault(qid, {"left": 0, "right": 0, "unit": "ft"})
+                row = QHBoxLayout()
+                for side in ("left", "right"):
+                    row.addWidget(QLabel(side.title()))
+                    sp = QLineEdit(str(cur[side] or ""))
+                    sp.setPlaceholderText("e.g. 9.5")
+                    sp.setMaximumWidth(80)
+                    sp.textChanged.connect(lambda t, s=side: self._dist(s, t))
+                    row.addWidget(sp)
+                unit = QComboBox()
+                unit.addItems(["ft", "m"])
+                unit.setCurrentText(cur["unit"])
+                unit.currentTextChanged.connect(lambda t: self._dist("unit", t))
+                row.addWidget(unit)
+                row.addStretch(1)
+                v.addLayout(row)
+            self.form.addWidget(box)
+        self.form.addStretch(1)
+        self.preview()
+
+    def _dist(self, field, text):
+        d = self.answers.setdefault("distance", {"left": 0, "right": 0, "unit": "ft"})
+        if field == "unit":
+            d["unit"] = text
+        else:
+            try:
+                d[field] = float(text) if text.strip() else 0
+            except ValueError:
+                return
+        self.preview()
+
+    def answer(self, qid, val):
+        changed = self.answers.get(qid) != val
+        self.answers[qid] = val
+        if qid == "purpose" and changed:
+            QTimer.singleShot(0, self.rebuild)
+        else:
+            self.preview()
+
+    # -- plan
+    def preview(self):
+        self.plan = self.W.build_plan(self.answers)
+        self.plan_title.setText(f"{self.plan.title}: {self.plan.summary}  ({len(self.plan.steps)} changes)")
+        steps = self.plan.steps
+        # collapse the 62 "flat" GEQ rows for readability
+        rows = [(r["label"], r["display"], r["why"]) for r in self.W.summarize(steps)]
+        self.table.setRowCount(len(rows))
+        for i, r in enumerate(rows):
+            for j, t in enumerate(r):
+                self.table.setItem(i, j, QTableWidgetItem(t))
+        self.table.resizeColumnsToContents()
+        self.manual.setPlainText("\n\n".join("• " + m for m in self.plan.manual))
+
+    def do_apply(self):
+        if not self.app.require_connection() or not self.plan:
+            return
+        if not confirm(self, "Apply setup", f"Send {len(self.plan.steps)} changes to the DEQ2496?\n\n"
+                       "The current settings are read first so you can undo.", danger=False):
+            return
+        self.apply_btn.setEnabled(False)
+        self.bar.setRange(0, len(self.plan.steps))
+        self.bar.show()
+        self.app.live_hold(True)
+        plan = self.plan
+
+        def work():
+            return self.W.apply_plan(self.app.client, plan,
+                                     progress=lambda d, t: self.app.bridge.progress.emit("wizard", d))
+
+        def ok(undo):
+            self.undo = undo
+            self.apply_btn.setEnabled(True)
+            self.undo_btn.setEnabled(True)
+            self.bar.hide()
+            self.app.live_hold(False)
+            snap = "with a snapshot for undo" if undo.get("preset") is not None else \
+                "(the unit didn't return a snapshot; undo will re-send previously known values)"
+            self.app.status(f"Wizard applied {len(plan.steps)} changes {snap}")
+            self.app.grab_screen()
+
+        def bad(msg):
+            self.apply_btn.setEnabled(True)
+            self.bar.hide()
+            self.app.live_hold(False)
+            error(self, msg)
+
+        run_bg(work, on_done=ok, on_error=bad)
+
+    def on_progress(self, n):
+        self.bar.setValue(n)
+
+    def do_undo(self):
+        if not self.undo or not self.app.require_connection():
+            return
+        if confirm(self, "Undo", "Put the unit back the way it was before the wizard?", danger=False):
+            try:
+                msg = self.W.undo_plan(self.app.client, self.undo)
+                self.app.status("Undo: " + msg)
+                self.undo_btn.setEnabled(False)
+            except Exception as e:
+                error(self, str(e))

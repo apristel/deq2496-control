@@ -10,9 +10,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import mimetypes
+import os
 import secrets
 import socket
 import threading
+import time
 from http import HTTPStatus
 
 from . import __version__
@@ -21,6 +24,8 @@ from .device import DeviceClient
 from .params import PARAMS, schema
 
 API_VERSION = 1
+WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+HELP_MD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "HELP.md")
 
 
 def pack_rows(rows) -> str:
@@ -45,8 +50,15 @@ def local_ips() -> list[str]:
 
 
 class ApiServer:
-    def __init__(self, client: DeviceClient, host: str = "0.0.0.0", port: int = 8765, token: str | None = None):
+    def __init__(self, client: DeviceClient, host: str = "0.0.0.0", port: int = 8765, token: str | None = None,
+                 serve_web: bool = True, manage_connection: bool = False, poll_screen: bool = False):
+        """serve_web: also serve the browser UI over plain HTTP on the same port.
+        manage_connection: let clients pick MIDI ports / connect (headless server).
+        poll_screen: grab the unit's LCD periodically while clients are connected (headless server)."""
         self.client = client
+        self.serve_web, self.manage_connection, self.poll_screen = serve_web, manage_connection, poll_screen
+        self.live = {"on": True, "interval": 2.0}
+        self._undo = None
         self.host, self.port = host, port
         self.token = token or f"{secrets.randbelow(10 ** 6):06d}"
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -77,6 +89,9 @@ class ApiServer:
         self.client.remove_listener(self._on_event)
         if self._loop and self._server:
             async def _close():
+                t = getattr(self, "_poll_task", None)
+                if t:
+                    t.cancel()
                 self._server.close()
                 await self._server.wait_closed()
             fut = asyncio.run_coroutine_threadsafe(_close(), self._loop)
@@ -100,6 +115,9 @@ class ApiServer:
                                            process_request=self._http, max_size=2 ** 20)
             except OSError as e:
                 self.error = str(e)
+            else:
+                if self.poll_screen:
+                    self._poll_task = asyncio.ensure_future(self._poller())
             self._started.set()
 
         self._loop.run_until_complete(main())
@@ -108,14 +126,32 @@ class ApiServer:
 
     # ------------------------------------------------------------ plain HTTP discovery
     def _http(self, connection, request):
-        if request.path.rstrip("/") in ("/info", ""):
-            if request.headers.get("Upgrade", "").lower() == "websocket":
-                return None
-            body = json.dumps(self._info(public=True)).encode()
-            resp = connection.respond(HTTPStatus.OK, body.decode())
+        if request.headers.get("Upgrade", "").lower() == "websocket":
+            return None
+        path = request.path.split("?", 1)[0]
+        if path.rstrip("/") == "/info":
+            resp = connection.respond(HTTPStatus.OK, json.dumps(self._info(public=True)))
             resp.headers["Content-Type"] = "application/json"
             return resp
-        return None
+        if not self.serve_web:
+            return connection.respond(HTTPStatus.NOT_FOUND, "not found")
+        if path == "/help.md":
+            fn = HELP_MD
+        else:
+            name = "index.html" if path in ("/", "") else path.lstrip("/")
+            fn = os.path.normpath(os.path.join(WEB_DIR, name))
+            if not fn.startswith(WEB_DIR + os.sep):
+                return connection.respond(HTTPStatus.FORBIDDEN, "forbidden")
+        if not os.path.isfile(fn):
+            return connection.respond(HTTPStatus.NOT_FOUND, "not found")
+        with open(fn, encoding="utf-8") as f:
+            resp = connection.respond(HTTPStatus.OK, f.read())
+        ctype = mimetypes.guess_type(fn)[0] or "text/plain"
+        if fn.endswith(".md"):
+            ctype = "text/markdown"
+        resp.headers["Content-Type"] = ctype + "; charset=utf-8"
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
 
     def _info(self, public: bool = False) -> dict:
         c = self.client
@@ -125,7 +161,8 @@ class ApiServer:
             "identity": c.identity.text if c.identity else None,
         }
         if not public:
-            d.update(device_id=c.device_id, lrmode=c.lrmode, bootloader=bool(c.identity and c.identity.bootloader))
+            d.update(device_id=c.device_id, lrmode=c.lrmode, bootloader=bool(c.identity and c.identity.bootloader),
+                     manage_connection=self.manage_connection, live=self.live, can_undo=self._undo is not None)
         return d
 
     # ------------------------------------------------------------ websocket
@@ -166,6 +203,16 @@ class ApiServer:
             return self._info()
         if cmd == "schema":
             return schema()
+        if cmd == "formats":
+            keys, tables = {}, {}
+            for p in PARAMS.values():
+                if p.choices or p.hi - p.lo > 1000:
+                    continue
+                fid = f"{p.module}:{p.label}:{p.lo}:{p.hi}"
+                keys[p.key] = fid
+                if fid not in tables:
+                    tables[fid] = [p.display(v) for v in range(p.lo, p.hi + 1)]
+            return {"keys": keys, "tables": tables}
         if cmd == "values":
             return c.values
         if cmd == "identify":
@@ -193,9 +240,68 @@ class ApiServer:
         if cmd == "lcd_message":
             await run(c.set_lcd_message, str(msg["text"])[:60])
             return True
+        if cmd == "wizard_questions":
+            from . import wizard
+            return wizard.visible_questions(msg.get("answers") or {})
+        if cmd == "wizard_plan":
+            from . import wizard
+            plan = wizard.build_plan(msg.get("answers") or {})
+            return {**plan.to_json(), "rows": wizard.summarize(plan.steps)}
+        if cmd == "wizard_apply":
+            from . import wizard
+            plan = wizard.build_plan(msg.get("answers") or {})
+            self._undo = await run(wizard.apply_plan, c, plan)
+            return {"applied": len(plan.steps), "snapshot": self._undo.get("preset") is not None}
+        if cmd == "wizard_undo":
+            from . import wizard
+            if not self._undo:
+                raise ValueError("nothing to undo")
+            r = await run(wizard.undo_plan, c, self._undo)
+            self._undo = None
+            return r
+        if cmd == "live":
+            self.live["on"] = bool(msg.get("on", self.live["on"]))
+            self.live["interval"] = max(1.0, float(msg.get("interval", self.live["interval"])))
+            return self.live
+        if cmd == "lrmode":
+            c.lrmode = 1 if msg.get("stereo") else 0
+            return c.lrmode
+        if cmd in ("ports", "connect", "disconnect"):
+            if not self.manage_connection:
+                raise PermissionError("the MIDI connection is managed in the PC app")
+            from .transport import MidiTransport, SimTransport, guess_ports, list_ports
+            if cmd == "ports":
+                ins, outs = list_ports()
+                gi, go = guess_ports(ins, outs)
+                return {"inputs": ins, "outputs": outs, "guess": [gi, go]}
+            if cmd == "disconnect":
+                await run(c.disconnect)
+                return True
+            if msg.get("sim"):
+                tr = SimTransport()
+            else:
+                ins, outs = list_ports()
+                gi, go = guess_ports(ins, outs)
+                tr = MidiTransport(msg.get("in") or gi, msg.get("out") or go)
+            c.device_id = int(msg.get("device_id", c.device_id))
+            await run(c.connect, tr)
+            ident = await run(c.discover)
+            return {"text": ident.text, "device_id": ident.device_id, "bootloader": ident.bootloader}
         if cmd in ("flash", "write_flash", "send_syx", "raw"):
             raise PermissionError("flashing and raw SysEx are only available on the PC")
         raise ValueError(f"unknown command {cmd!r}")
+
+    async def _poller(self):
+        while True:
+            await asyncio.sleep(self.live["interval"] if self.live["on"] else 1.0)
+            c = self.client
+            if not (self.live["on"] and self._clients and c.connected and not c.flashing
+                    and c.identity and not c.identity.bootloader):
+                continue
+            try:
+                await asyncio.to_thread(c.screenshot)
+            except Exception:
+                await asyncio.sleep(2)
 
     # ------------------------------------------------------------ events -> clients
     def _on_event(self, kind: str, payload: dict):

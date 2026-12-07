@@ -75,7 +75,7 @@ class HelpPage(pages.Page):
 
 class MainWindow(QMainWindow):
     NAV = [
-        ("DEVICE", pages.HomePage), ("GEQ", pages.GeqPage), ("PEQ", pages.PeqPage), ("DEQ", pages.DeqPage),
+        ("DEVICE", pages.HomePage), ("SETUP WIZARD", pages.WizardPage), ("GEQ", pages.GeqPage), ("PEQ", pages.PeqPage), ("DEQ", pages.DeqPage),
         ("WIDTH", pages.WidthPage), ("DYNAMICS", pages.DynPage), ("I/O", pages.IoPage),
         ("FBD", pages.FbdPage), ("BYPASS", pages.BypassPage), ("RTA", pages.RtaPage),
         ("METER", pages.MeterPage), ("MEMORY", pages.MemoryPage), ("UTILITY", pages.UtilityPage),
@@ -344,6 +344,8 @@ class MainWindow(QMainWindow):
     def _progress(self, what, n):
         if what == "presets":
             self.pages["PRESETS"].on_progress(n)
+        elif what == "wizard":
+            self.pages["SETUP WIZARD"].on_progress(n)
 
     def closeEvent(self, e):
         try:

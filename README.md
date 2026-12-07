@@ -3,6 +3,11 @@
 A Windows desktop app for the **Behringer Ultracurve Pro DEQ2496** (V2 hardware, firmware 2.x), in an
 orange-on-black look that matches the unit's LCD.
 
+* **Setup wizard**: answer a few plain questions (hi-fi, subwoofer, live PA, studio, voice, ham radio SSB/eSSB,
+  measuring) and get a reviewed list of changes, applied in one go with an undo snapshot.
+* **Web UI / headless server**: run `python -m deqctl.headless` on any machine with the MIDI interface
+  (e.g. a Linux box) and control the unit from any browser or phone on your network. The desktop app's
+  REMOTE page serves the same web UI.
 * **Every parameter Behringer exposes over MIDI**: GEQ (31 bands × 2), PEQ (10 filters × 2), DEQ, stereo width,
   dynamics and limiter, I/O and delay, feedback destroyer, bypass, RTA, meters, memory and utility settings.
   Changes made on the unit's front panel come back into the app when the unit sends them.
@@ -31,6 +36,7 @@ Windows, Python 3.11+:
 run.bat                 # first run creates .venv and installs requirements
 run.bat --simulate      # start connected to the simulator
 build.ps1               # stand-alone dist\DEQ2496Control\DEQ2496Control.exe (PyInstaller)
+python -m deqctl.headless [--sim] [--port 8765]   # web server, no desktop UI (Linux: ./install-linux.sh)
 python -m deqctl.cli ports | identify | screenshot shot.png | presets backup.syx | selftest
 python -m pytest tests
 ```
@@ -43,7 +49,10 @@ deqctl/params.py      parameter map (Behringer "DEQ2496 MIDI SysEx Implementatio
 deqctl/transport.py   python-rtmidi transport (re-joins Windows' 1 KB SysEx chunks), simulator transport
 deqctl/device.py      thread-safe client used by the UI and the API; all safety checks live here
 deqctl/simulator.py   virtual DEQ2496
-deqctl/api_server.py  LAN WebSocket API
+deqctl/api_server.py  LAN WebSocket API + web UI host
+deqctl/headless.py    headless server (auto-reconnects to the interface)
+deqctl/wizard.py      setup wizard: questions -> reviewed plan -> apply / undo
+deqctl/web/           browser UI (vanilla JS, mobile-friendly)
 deqctl/gui/           PySide6 UI
 ```
 

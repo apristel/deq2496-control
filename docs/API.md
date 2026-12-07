@@ -37,6 +37,18 @@ Every request may carry an `id`; the reply echoes it:
 | `screenshot` | | `width` 320, `height` 80, `data`: base64 of 3200 bytes, 1 bit per pixel, MSB = leftmost, 1 = dark pixel |
 | `lcd_message` | `text` | `true` (shows text on the unit, writes nothing) |
 
+| `formats` | | `keys: {key: fid}`, `tables: {fid: [display strings for min..max]}` (numeric params) |
+| `wizard_questions` | `answers` | questions visible for these answers |
+| `wizard_plan` | `answers` | `title`, `summary`, `steps` [{key, value, display, label, why}], `rows` (folded), `manual` |
+| `wizard_apply` | `answers` | `applied`, `snapshot` (edit buffer read first for undo) |
+| `wizard_undo` | | text |
+| `live` | `on`, `interval` | server-side LCD polling (headless server) |
+| `lrmode` | `stereo` | channel mode byte used for writes |
+| `ports` / `connect` / `disconnect` | `in`, `out`, `device_id`, `sim` | headless server only |
+
+The same port serves the browser UI over plain HTTP (`/`, `/app.js`, `/style.css`, `/help.md`);
+the WebSocket lives at `/ws` (any path with an Upgrade header works).
+
 `flash`, raw SysEx and anything else that writes flash are refused by design.
 
 ## Events (pushed to every authenticated client)

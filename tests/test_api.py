@@ -59,3 +59,47 @@ def test_api_roundtrip():
         assert sim.values["util.rx_sysex"] == 1
     finally:
         srv.stop()
+
+
+def test_headless_web_and_wizard():
+    import urllib.request
+    from websockets.asyncio.client import connect
+    c = DeviceClient()
+    srv = ApiServer(c, "127.0.0.1", 18766, token="654321", manage_connection=True, poll_screen=True)
+    srv.start()
+    try:
+        html = urllib.request.urlopen("http://127.0.0.1:18766/").read().decode()
+        assert "DEQ2496 Control" in html
+        assert urllib.request.urlopen("http://127.0.0.1:18766/help.md").read().startswith(b"# DEQ2496")
+        try:
+            urllib.request.urlopen("http://127.0.0.1:18766/../api_server.py")
+            assert False, "path traversal"
+        except Exception:
+            pass
+
+        async def go():
+            async with connect("ws://127.0.0.1:18766/ws") as ws:
+                async def call(**m):
+                    m["id"] = call.n = getattr(call, "n", 0) + 1
+                    await ws.send(json.dumps(m))
+                    while True:
+                        r = json.loads(await ws.recv())
+                        if r.get("id") == m["id"]:
+                            return r
+                assert (await call(cmd="auth", token="654321"))["ok"]
+                r = await call(cmd="connect", sim=True)
+                assert r["ok"] and r["result"]["text"] == "DEQ2496 V 2.5"
+                f = (await call(cmd="formats"))["result"]
+                assert f["tables"][f["keys"]["peq.gain.1.L"]][0] == "+15.0 dB"
+                ans = {"purpose": "voice", "compress": "medium"}
+                plan = (await call(cmd="wizard_plan", answers=ans))["result"]
+                assert plan["steps"] and plan["rows"]
+                r = await call(cmd="wizard_apply", answers=ans)
+                assert r["ok"] and r["result"]["snapshot"]
+                assert c.values["dyn.mode.L"] == 1
+                r = await call(cmd="wizard_undo")
+                assert r["ok"]
+        asyncio.run(go())
+    finally:
+        srv.stop()
+        c.disconnect()

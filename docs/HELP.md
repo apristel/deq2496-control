@@ -38,6 +38,35 @@ A few words you'll see a lot:
 
 ---
 
+## SETUP WIZARD: the easy way in
+
+Not sure where to start? Open **SETUP WIZARD**. It asks what you use the DEQ2496 for (home listening, subwoofer,
+live sound with microphones, studio monitors, voice, ham radio transmit audio, or just measuring) and a few simple
+questions, like how the sound comes in and whether your speakers are at different distances.
+
+On the right you'll see **every change it will make and why**, before anything is sent. Press **Apply to unit**
+and the app first reads the unit's current settings, then sends the changes. If you don't like the result, press
+**Undo wizard** to put things back.
+
+Some things can only be done on the unit itself, such as the automatic room EQ with a measurement microphone.
+The wizard lists those steps for you underneath.
+
+---
+
+## Using it from a browser or phone
+
+The DEQ2496 can be controlled from any web browser on your home network, including your phone:
+
+- **From the desktop app:** go to REMOTE and press **Start server**. Open the address it shows in your browser and
+  type the pairing code.
+- **From an always-on computer** (like a home server with the UM-ONE plugged in): run the headless server
+  (`./install-linux.sh` sets it up to start automatically). Open `http://<that computer>:8765/`.
+
+The web version has the same controls, the live screen, the setup wizard and this help. For safety, flashing
+logos or firmware and writing presets are only possible in the desktop app.
+
+---
+
 ## The screen mirror
 
 The orange box at the top is a live copy of the DEQ2496's own display. Over MIDI a full screen takes a bit over a second to arrive, so it refreshes every 1 to 5 seconds (you choose). Turn **Live screen** off if you don't need it. On the DEVICE page you can save the screen as a picture or copy it.
