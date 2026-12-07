@@ -61,13 +61,26 @@ def list_ports() -> tuple[list[str], list[str]]:
         mo.delete()
 
 
-def guess_ports(ins: list[str], outs: list[str]) -> tuple[str | None, str | None]:
-    """Prefer a Roland UM-ONE (the unit's interface), else the first non-software port."""
+def guess_ports(ins: list[str], outs: list[str], strict: bool = False) -> tuple[str | None, str | None]:
+    """Prefer a Roland UM-ONE (the unit's interface), else the first non-software port.
+
+    strict=True (unattended/headless use) only ever picks a UM-ONE / UM-1, so a server
+    never starts probing some other MIDI device on the box (e.g. a mixer); use --in/--out
+    for any other interface. Software loopback ports ("Midi Through") are never guessed.
+    """
+    def usable(n):
+        low = n.lower()
+        return "microsoft" not in low and "midi through" not in low
+
     def pick(names):
-        for key in ("UM-ONE", "UM-1", "USB MIDI", "MIDI"):
+        names = [n for n in names if usable(n)]
+        keys = ("UM-ONE", "UM-1") if strict else ("UM-ONE", "UM-1", "USB MIDI", "MIDI")
+        for key in keys:
             for n in names:
-                if key.lower() in n.lower() and "microsoft" not in n.lower():
+                if key.lower() in n.lower():
                     return n
+        if strict:
+            return None
         return names[0] if names else None
     return pick(ins), pick(outs)
 

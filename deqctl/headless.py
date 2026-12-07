@@ -77,10 +77,10 @@ def main(argv=None):
                     tr = SimTransport()
                 else:
                     ins, outs = list_ports()
-                    gi, go = guess_ports(ins, outs)
+                    gi, go = guess_ports(ins, outs, strict=True)
                     pin, pout = a.port_in or gi, a.port_out or go
                     if not pin or not pout:
-                        raise IOError("no MIDI ports")
+                        raise IOError("no UM-ONE found (use --in/--out for another interface)")
                     tr = MidiTransport(pin, pout)
                 client.connect(tr)
                 ident = client.discover()
