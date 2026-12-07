@@ -96,9 +96,16 @@ def test_headless_web_and_wizard():
                     assert json.loads(await ws2.recv())["ok"]
                     await ws2.send(json.dumps({"id": 2, "cmd": "values"}))
                     assert not json.loads(await ws2.recv())["ok"]
-                import time as _t
-                _t.sleep(0.2)
-                assert c.transport.sim.lcd_text == "PAIRING CODE: 654321"
+                    await asyncio.sleep(0.3)
+                    assert c.transport.sim.lcd_text == "PAIRING CODE: 654321"
+                    await asyncio.sleep(srv.SHOW_CODE_REFRESH + 0.5)     # still being shown
+                    c.transport.sim.lcd_text = ""
+                    await asyncio.sleep(srv.SHOW_CODE_REFRESH + 0.5)
+                    assert c.transport.sim.lcd_text == "PAIRING CODE: 654321"
+                    await ws2.send(json.dumps({"id": 3, "cmd": "auth", "token": "654321"}))
+                    assert json.loads(await ws2.recv())["ok"]
+                    await asyncio.sleep(0.5)
+                    assert c.transport.sim.lcd_text == "PAIRED"
                 f = (await call(cmd="formats"))["result"]
                 assert f["tables"][f["keys"]["peq.gain.1.L"]][0] == "+15.0 dB"
                 ans = {"purpose": "voice", "compress": "medium"}

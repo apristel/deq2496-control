@@ -64,7 +64,8 @@ The DEQ2496 can be controlled from any web browser on your home network, includi
 
 **The pairing code.** The first time a browser opens the page it asks for a code, so strangers on your network
 can't change your settings. If you don't know it, press **Show the code on the DEQ2496's screen**: the code
-appears on the unit's own display (only someone standing at the unit can read it). It's also shown on the desktop
+appears on the unit's own display (only someone standing at the unit can read it) and stays there until you
+connect, or for up to a minute. It's also shown on the desktop
 app's REMOTE page and at the end of the server install. Your browser remembers it afterwards. To choose your own
 code on the server computer: `python -m deqctl.headless --set-code 1234`.
 

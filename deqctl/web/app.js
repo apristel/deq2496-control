@@ -64,7 +64,7 @@ async function auth(code) {
   }
 }
 $("#showCode").onclick = () => rpc("show_code").then(() => {
-  $("#loginErr").textContent = ""; toast("Look at the DEQ2496's screen for the code", 5000);
+  $("#loginErr").textContent = ""; toast("Look at the DEQ2496's screen: the code stays up for a minute or until you connect", 6000);
 }).catch(e => { $("#loginErr").textContent = e.message; });
 $("#codeBtn").onclick = () => auth($("#code").value.trim());
 $("#code").addEventListener("keydown", e => e.key === "Enter" && auth($("#code").value.trim()));

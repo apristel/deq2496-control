@@ -182,6 +182,8 @@ class ApiServer:
                 if not authed:
                     if cmd == "auth" and secrets.compare_digest(str(msg.get("token", "")), self.token):
                         authed = True
+                        if getattr(self, "_code_paired", None):
+                            self._code_paired.set()
                         self._clients.add(ws)
                         self.on_clients_changed(len(self._clients))
                         await ws.send(json.dumps({"id": rid, "ok": True, "result": self._info()}))
@@ -199,21 +201,41 @@ class ApiServer:
                 self._clients.discard(ws)
                 self.on_clients_changed(len(self._clients))
 
+    SHOW_CODE_SECONDS = 60
+    SHOW_CODE_REFRESH = 3.0
+
     async def _show_code(self) -> dict:
         """Put the pairing code on the DEQ2496's own LCD, so only someone who can see the
-        unit can pair. Uses the firmware-update text block (0xFF00): it writes nothing to flash."""
+        unit can pair. Uses the firmware-update text block (0xFF00): it writes nothing to flash.
+        The text is re-sent every few seconds until a browser pairs or a minute passes."""
         c = self.client
-        now = time.time()
-        if now - getattr(self, "_last_show", 0) < 10:
-            return {"ok": False, "error": "just shown, look at the unit's screen (try again in a few seconds)"}
+        if getattr(self, "_code_task", None) and not self._code_task.done():
+            return {"ok": True, "result": "already showing on the unit"}
         if not c.connected or c.flashing or (c.identity and c.identity.bootloader):
             return {"ok": False, "error": "the DEQ2496 isn't connected, so the code can't be shown on it"}
-        self._last_show = now
-        try:
-            await asyncio.to_thread(c.set_lcd_message, f"PAIRING CODE: {self.token}")
-        except Exception as e:
-            return {"ok": False, "error": str(e)}
-        return {"ok": True, "result": "shown on the unit"}
+        self._code_paired = asyncio.Event()
+        self._code_task = asyncio.ensure_future(self._code_loop())
+        return {"ok": True, "result": f"showing on the unit for up to {self.SHOW_CODE_SECONDS} s"}
+
+    async def _code_loop(self):
+        c = self.client
+        end = time.time() + self.SHOW_CODE_SECONDS
+        while time.time() < end and not self._code_paired.is_set():
+            if c.connected and not c.flashing:
+                try:
+                    await asyncio.to_thread(c.set_lcd_message, f"PAIRING CODE: {self.token}")
+                except Exception:
+                    pass
+            try:
+                await asyncio.wait_for(self._code_paired.wait(), self.SHOW_CODE_REFRESH)
+            except asyncio.TimeoutError:
+                pass
+        if c.connected and not c.flashing:
+            try:   # replace the code so it doesn't linger on screen
+                msg = "PAIRED" if self._code_paired.is_set() else "PAIRING TIMED OUT"
+                await asyncio.to_thread(c.set_lcd_message, msg)
+            except Exception:
+                pass
 
     async def _dispatch(self, cmd: str, msg: dict):
         c = self.client
