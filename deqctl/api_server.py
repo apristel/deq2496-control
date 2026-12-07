@@ -176,6 +176,9 @@ class ApiServer:
                     await ws.send(json.dumps({"ok": False, "error": "invalid JSON"}))
                     continue
                 rid, cmd = msg.get("id"), msg.get("cmd")
+                if not authed and cmd == "show_code":
+                    await ws.send(json.dumps({"id": rid, **await self._show_code()}))
+                    continue
                 if not authed:
                     if cmd == "auth" and secrets.compare_digest(str(msg.get("token", "")), self.token):
                         authed = True
@@ -195,6 +198,22 @@ class ApiServer:
             if ws in self._clients:
                 self._clients.discard(ws)
                 self.on_clients_changed(len(self._clients))
+
+    async def _show_code(self) -> dict:
+        """Put the pairing code on the DEQ2496's own LCD, so only someone who can see the
+        unit can pair. Uses the firmware-update text block (0xFF00): it writes nothing to flash."""
+        c = self.client
+        now = time.time()
+        if now - getattr(self, "_last_show", 0) < 10:
+            return {"ok": False, "error": "just shown, look at the unit's screen (try again in a few seconds)"}
+        if not c.connected or c.flashing or (c.identity and c.identity.bootloader):
+            return {"ok": False, "error": "the DEQ2496 isn't connected, so the code can't be shown on it"}
+        self._last_show = now
+        try:
+            await asyncio.to_thread(c.set_lcd_message, f"PAIRING CODE: {self.token}")
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "result": "shown on the unit"}
 
     async def _dispatch(self, cmd: str, msg: dict):
         c = self.client

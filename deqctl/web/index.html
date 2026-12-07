@@ -32,8 +32,10 @@
   <div class="card">
     <div class="h1">PAIR</div>
     <p>Enter the 6-digit pairing code. This browser remembers it, so you only do this once.</p>
-    <p class="hint">Where to find it: in the desktop app on the <b>REMOTE</b> page, or on the computer running the
-      server with <code>cat ~/.config/deq2496-control/token</code> (it's also printed when the server starts).</p>
+    <button id="showCode">Show the code on the DEQ2496's screen</button>
+    <p class="hint">Look at the unit's display after pressing it. Other places to find the code: the desktop app's
+      <b>REMOTE</b> page, the message printed at the end of installing the server, or on the server computer:
+      <code>python -m deqctl.headless --show-code</code>.</p>
     <input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000">
     <button id="codeBtn" class="primary">Connect</button>
     <p id="loginErr" class="badtxt"></p>

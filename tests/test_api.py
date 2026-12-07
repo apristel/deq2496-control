@@ -86,9 +86,19 @@ def test_headless_web_and_wizard():
                         r = json.loads(await ws.recv())
                         if r.get("id") == m["id"]:
                             return r
+                r = await call(cmd="show_code")          # before connecting: refused
+                assert not r["ok"]
                 assert (await call(cmd="auth", token="654321"))["ok"]
                 r = await call(cmd="connect", sim=True)
                 assert r["ok"] and r["result"]["text"] == "DEQ2496 V 2.5"
+                async with connect("ws://127.0.0.1:18766/ws") as ws2:   # unpaired client
+                    await ws2.send(json.dumps({"id": 1, "cmd": "show_code"}))
+                    assert json.loads(await ws2.recv())["ok"]
+                    await ws2.send(json.dumps({"id": 2, "cmd": "values"}))
+                    assert not json.loads(await ws2.recv())["ok"]
+                import time as _t
+                _t.sleep(0.2)
+                assert c.transport.sim.lcd_text == "PAIRING CODE: 654321"
                 f = (await call(cmd="formats"))["result"]
                 assert f["tables"][f["keys"]["peq.gain.1.L"]][0] == "+15.0 dB"
                 ans = {"purpose": "voice", "compress": "medium"}

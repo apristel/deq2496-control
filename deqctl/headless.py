@@ -26,9 +26,14 @@ from .transport import MidiTransport, SimTransport, guess_ports, list_ports
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "deq2496-control")
 
 
-def load_token(fresh: bool) -> str:
+def load_token(fresh: bool, chosen: str | None = None) -> str:
     os.makedirs(CONF, exist_ok=True)
     fn = os.path.join(CONF, "token")
+    if chosen:
+        with open(fn, "w") as f:
+            f.write(chosen)
+        os.chmod(fn, 0o600)
+        return chosen
     if not fresh and os.path.exists(fn):
         t = open(fn).read().strip()
         if t:
@@ -48,8 +53,22 @@ def main(argv=None):
     ap.add_argument("--in", dest="port_in")
     ap.add_argument("--out", dest="port_out")
     ap.add_argument("--id", type=int, default=0)
-    ap.add_argument("--new-code", action="store_true", help="generate a new pairing code")
+    ap.add_argument("--new-code", action="store_true", help="generate a new random pairing code")
+    ap.add_argument("--set-code", metavar="CODE", help="choose your own pairing code (4-12 digits) and exit")
+    ap.add_argument("--show-code", action="store_true", help="print the current pairing code and exit")
     a = ap.parse_args(argv)
+
+    if a.set_code is not None:
+        if not (a.set_code.isdigit() and 4 <= len(a.set_code) <= 12):
+            print("The code must be 4 to 12 digits.")
+            return 2
+        load_token(False, a.set_code)
+        print(f"Pairing code set to {a.set_code}. Restart the server to use it:"
+              f"  systemctl --user restart deq2496-control")
+        return 0
+    if a.show_code:
+        print(f"Pairing code: {load_token(a.new_code)}")
+        return 0
 
     client = DeviceClient(device_id=a.id)
     state = os.path.join(CONF, "state.json")

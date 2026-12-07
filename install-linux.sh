@@ -13,6 +13,18 @@ if ! id -nG "$USER" | grep -qw audio; then
   echo "Adding $USER to the 'audio' group (needs sudo; log out/in or reboot afterwards)"
   sudo usermod -aG audio "$USER" || true
 fi
+# pairing code: keep an existing one, otherwise let the user choose (or make a random one)
+if [ ! -s ~/.config/deq2496-control/token ]; then
+  CODE=""
+  if [ -t 0 ]; then
+    read -r -p "Choose a pairing code for the web page (4-12 digits, Enter for a random one): " CODE || true
+  fi
+  if [[ "$CODE" =~ ^[0-9]{4,12}$ ]]; then
+    .venv/bin/python -m deqctl.headless --set-code "$CODE" >/dev/null
+  else
+    .venv/bin/python -m deqctl.headless --new-code --show-code >/dev/null
+  fi
+fi
 mkdir -p ~/.config/systemd/user
 cat > ~/.config/systemd/user/deq2496-control.service <<UNIT
 [Unit]
@@ -34,4 +46,11 @@ loginctl enable-linger "$USER" 2>/dev/null || sudo loginctl enable-linger "$USER
 sleep 3
 journalctl --user -u deq2496-control -n 12 --no-pager || true
 echo
-echo "Open http://$(hostname -I | awk '{print $1}'):$PORT/ in a browser. Pairing code: $(cat ~/.config/deq2496-control/token)"
+echo "=================================================================="
+echo "  Open   http://$(hostname -I | awk '{print $1}'):$PORT/   in a browser"
+echo "  Pairing code:  $(cat ~/.config/deq2496-control/token)"
+echo
+echo "  Forgot it later?  Press 'Show the code on the DEQ2496's screen'"
+echo "  on the page, or run:  .venv/bin/python -m deqctl.headless --show-code"
+echo "  Change it:  .venv/bin/python -m deqctl.headless --set-code 1234"
+echo "=================================================================="

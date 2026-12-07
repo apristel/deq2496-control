@@ -86,3 +86,4 @@ table.plan td{border-bottom:1px solid #22180f;padding:4px;vertical-align:top}
 }
 .card .hint{color:var(--td);font-size:13px;text-align:left}
 .card code{color:var(--oh)}
+#showCode{width:100%;margin:4px 0 8px}
