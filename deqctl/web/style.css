@@ -84,3 +84,5 @@ table.plan td{border-bottom:1px solid #22180f;padding:4px;vertical-align:top}
   .wiz{grid-template-columns:1fr}
   .band input[type=range]{height:180px}
 }
+.card .hint{color:var(--td);font-size:13px;text-align:left}
+.card code{color:var(--oh)}
