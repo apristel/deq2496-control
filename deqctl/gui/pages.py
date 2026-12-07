@@ -13,7 +13,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QTabWidget, QVBoxLayout, QWidget)
 
 from .. import protocol as P
-from ..params import GEQ_BANDS, MODULES, PARAMS, params_in
+from ..eq_profiles import CATALOG
+from ..module_presets import MODULE_PRESETS
+from ..params import BYPASS_MODULES, DISPLAY_VIEWS, GEQ_BANDS, MODULES, PARAMS, params_in
 from .widgets import BandSlider, LcdView, ParamControl, confirm, error, run_bg
 
 from . import theme
@@ -64,6 +66,186 @@ class Page(QWidget):
         self.app.register(c)
         return c
 
+    def channel_ctl(self, base, channel, label=None, compact=False):
+        if channel != "S":
+            return self.ctl(f"{base}.{channel}", label, compact)
+        ctl = ParamControl(PARAMS[f"{base}.L"], label, compact=compact)
+        self.app.register_stereo(ctl)
+        return ctl
+
+    def add_eq_profiles(self, prefix):
+        profiles = CATALOG[prefix]
+        replace = {
+            "geq": "This replaces all 31 Graphic EQ bands on each side.",
+            "peq": "This replaces the Parametric EQ filter setup on both sides, including any filters used for feedback.",
+            "deq": "This replaces the active Dynamic EQ filters on both sides.",
+        }
+        profile = QComboBox()
+        profile.addItems([p["name"] for p in profiles])
+        preview = dim("")
+        source = dim("")
+        source.setOpenExternalLinks(True)
+        apply = QPushButton("Apply to both")
+        row = QHBoxLayout()
+        row.addWidget(QLabel("EQ starting curve"))
+        row.addWidget(profile)
+        row.addWidget(apply)
+        row.addStretch(1)
+        self.outer.addLayout(row)
+        self.outer.addWidget(preview)
+        self.outer.addWidget(source)
+
+        def show_curve(index):
+            curve = profiles[index]
+            detail = " · ".join(curve["preview"])
+            hint = ("Use the gain-reduction meter. Lower the threshold if loud notes never trigger it."
+                    if prefix == "deq" else "")
+            preview.setText("\n".join(part for part in (curve["description"], detail, hint) if part))
+            url = curve.get("source")
+            source.setVisible(bool(url))
+            if url:
+                source.setText(f'<a href="{url}">EQ Masters source</a> · 10 bands mapped to 31')
+
+        def apply_curve():
+            if not self.app.require_connection():
+                return
+            curve = profiles[profile.currentIndex()]
+            if confirm(self, "Apply starting curve", f"Apply {curve['name']} to both channels? {replace[prefix]}",
+                       danger=False):
+                self.app.apply_stereo(curve["values"], lambda _: self.app.status(f"Applied {curve['name']} to both channels"))
+
+        profile.currentIndexChanged.connect(show_curve)
+        apply.clicked.connect(apply_curve)
+        show_curve(0)
+
+    def add_module_switches(self, prefix):
+        modules = {
+            "geq": (("geq", "Graphic EQ"),),
+            "peq": (("peq", "Parametric EQ"),),
+            "deq": (("deq", "Dynamic EQ"),),
+            "width": (("width", "Stereo width"),),
+            "dyn": (("dyn", "Dynamics"), ("limit", "Limiter settings")),
+            "fbd": (("search", "Feedback search"), ("peq", "Shared PEQ and feedback filters")),
+        }[prefix]
+        box = QGroupBox()
+        layout = QGridLayout(box)
+        buttons = {}
+        known = {}
+        status = dim("")
+        read = QPushButton("Read bypass from unit")
+
+        def reflect(busy=False):
+            read.setDisabled(busy)
+            for (module, enabled), button in buttons.items():
+                button.setDisabled(busy)
+                button.setChecked(known.get(module) is enabled)
+
+        def command(module=None, enabled=None):
+            if not self.app.require_connection():
+                reflect()
+                return
+            reflect(True)
+            status.setText("Checking the DEQ2496…")
+
+            def verified(result):
+                for identifier, _ in modules:
+                    if identifier != "search":
+                        bypassed = result["modules"].get(identifier)
+                        known[identifier] = None if bypassed is None else not bypassed
+                if result["active"] is True:
+                    status.setText("Whole-unit bypass is on.")
+                elif result["active"] is None:
+                    status.setText("Check the unit’s BYPASS display in Dual Mono.")
+                else:
+                    status.setText("Verified on the unit.")
+                reflect()
+
+            def feedback_sent(_result):
+                known["search"] = enabled
+                status.setText("Feedback search on." if enabled else "Feedback search off. Existing cuts can remain.")
+                reflect()
+
+            def failed(message):
+                if module:
+                    known.pop(module, None)
+                status.setText(message)
+                reflect()
+
+            if module == "search":
+                run_bg(self.app.client.set_stereo_params, {"fbd.active": int(enabled)},
+                       on_done=feedback_sent, on_error=failed)
+            elif module:
+                run_bg(self.app.client.set_stereo_bypass, not enabled, module, on_done=verified, on_error=failed)
+            else:
+                run_bg(self.app.client.read_bypass_status, on_done=verified, on_error=failed)
+
+        for row, (module, label) in enumerate(modules):
+            layout.addWidget(QLabel(label), row, 0)
+            for column, enabled in enumerate((True, False), 1):
+                button = QPushButton("On" if enabled else "Off")
+                button.setAccessibleName(f"{label} {'on' if enabled else 'off'}")
+                button.setCheckable(True)
+                button.clicked.connect(lambda _, m=module, state=enabled: command(m, state))
+                layout.addWidget(button, row, column)
+                buttons[module, enabled] = button
+        note_row = len(modules)
+        if prefix == "fbd":
+            layout.addWidget(dim("Search off stops detecting new feedback. Turn the shared filters off to skip "
+                                 "existing feedback cuts and Parametric EQ."), note_row, 0, 1, 3)
+        elif prefix == "dyn":
+            layout.addWidget(dim("Dynamics switches the compressor or expander. The limiter has a separate switch."),
+                             note_row, 0, 1, 3)
+        elif prefix == "peq":
+            layout.addWidget(dim("This also switches any feedback cuts in the shared PEQ slots."),
+                             note_row, 0, 1, 3)
+        layout.addWidget(status, note_row + 1, 0, 1, 3)
+        read.clicked.connect(lambda _: command())
+        layout.addWidget(read, note_row + 2, 0, 1, 3, Qt.AlignLeft)
+        self.outer.addWidget(box)
+
+    def add_module_presets(self, module):
+        presets = list(MODULE_PRESETS[module].items())
+        select = QComboBox()
+        select.addItems([preset["name"] for _, preset in presets])
+        preview = dim("")
+        apply = QPushButton("Apply preset")
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Starting preset"))
+        row.addWidget(select)
+        row.addWidget(apply)
+        row.addStretch(1)
+        self.outer.addLayout(row)
+        self.outer.addWidget(preview)
+
+        def show(index):
+            preset = presets[index][1]
+            preview.setText(preset["description"] + "\n" + preset["preview"])
+
+        def apply_preset():
+            if not self.app.require_connection():
+                return
+            select.setEnabled(False)
+            apply.setEnabled(False)
+
+            def finish():
+                select.setEnabled(True)
+                apply.setEnabled(True)
+
+            def done(name):
+                finish()
+                self.app.status(f"Applied {name}.")
+
+            def failed(message):
+                finish()
+                error(self, message)
+
+            run_bg(self.app.client.apply_module_preset, module, presets[select.currentIndex()][0],
+                   on_done=done, on_error=failed)
+
+        select.currentIndexChanged.connect(show)
+        apply.clicked.connect(apply_preset)
+        show(0)
+
     def show_on_unit(self, module: int):
         b = QPushButton("Show on unit")
         b.setToolTip("Switch the DEQ2496's own screen to this menu")
@@ -73,50 +255,53 @@ class Page(QWidget):
 
 # ====================================================================== generic module pages
 
+CHANNEL_TABS = (("L", "LEFT"), ("S", "STEREO"), ("R", "RIGHT"))
+
+
 class ModulePage(Page):
-    """Builds rows from the parameter table. Left/right pairs share a row."""
+    """Show shared controls above tabs for paired parameters."""
 
     prefix = ""
     module = 0
     skip: tuple = ()
+    default_channel = 0
 
     def __init__(self, app):
         super().__init__(app)
         if self.module != 127:
             self.show_on_unit(self.module)
+        module = self.prefix.rstrip(".")
+        if module in MODULE_PRESETS:
+            self.add_module_switches(module)
+            self.add_module_presets(module)
+        params = [p for p in params_in(self.prefix) if not any(p.key.startswith(k) for k in self.skip)]
+        keys = {p.key for p in params}
+        paired = [p for p in params if p.channel == "L" and p.key[:-1] + "R" in keys]
+        paired_keys = {p.key[:-1] + side for p in paired for side in ("L", "R")}
+        common = QWidget()
+        layout = QVBoxLayout(common)
+        for p in params:
+            if p.key not in paired_keys:
+                layout.addWidget(self.ctl(p.key))
+        layout.addStretch(1)
+        if not paired:
+            self.outer.addWidget(scroll(common), 1)
+            return
+        if layout.count() > 1:
+            self.outer.addWidget(common)
+        tabs = QTabWidget()
+        for channel, label in CHANNEL_TABS:
+            tabs.addTab(self.channel_panel(paired, channel), label)
+        tabs.setCurrentIndex(self.default_channel)
+        self.outer.addWidget(tabs, 1)
+
+    def channel_panel(self, paired, channel):
         body = QWidget()
-        grid = QGridLayout(body)
-        grid.setHorizontalSpacing(18)
-        grid.setVerticalSpacing(4)
-        has_lr = any(p.channel for p in params_in(self.prefix))
-        if has_lr:
-            for col, t in ((1, "LEFT"), (2, "RIGHT")):
-                l = QLabel(t)
-                l.setObjectName("h2")
-                grid.addWidget(l, 0, col)
-        row = 1
-        done = set()
-        for p in params_in(self.prefix):
-            if p.key in done or any(p.key.startswith(s) for s in self.skip):
-                continue
-            if p.channel:
-                base = p.key.rsplit(".", 1)[0]
-                l, r = PARAMS.get(base + ".L"), PARAMS.get(base + ".R")
-                lab = QLabel(p.label)
-                grid.addWidget(lab, row, 0)
-                for col, q in ((1, l), (2, r)):
-                    if q:
-                        grid.addWidget(self.ctl(q.key, ""), row, col)
-                        done.add(q.key)
-            else:
-                c = self.ctl(p.key)
-                grid.addWidget(c, row, 0, 1, 3 if has_lr else 1)
-                done.add(p.key)
-            row += 1
-        grid.setRowStretch(row, 1)
-        grid.setColumnStretch(1, 1)
-        grid.setColumnStretch(2, 1)
-        self.outer.addWidget(scroll(body), 1)
+        layout = QVBoxLayout(body)
+        for p in paired:
+            layout.addWidget(self.channel_ctl(p.key[:-2], channel, p.label.removesuffix(" L")))
+        layout.addStretch(1)
+        return scroll(body)
 
 
 class WidthPage(ModulePage):
@@ -140,7 +325,73 @@ class FbdPage(ModulePage):
 
 class BypassPage(ModulePage):
     title, prefix, module = "BYPASS", "byp.", 7
-    subtitle = "Bypass individual modules per channel, or the hardware relay."
+    default_channel = 1
+
+    def channel_panel(self, paired, channel):
+        if channel != "S":
+            return super().channel_panel([p for p in paired if not p.key.startswith("byp.width.")], channel)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        status = dim("Choose a setting or read the current state from the unit.")
+        layout.addWidget(status)
+        grid = QGridLayout()
+        layout.addLayout(grid)
+        buttons = []
+        current = None
+
+        def set_buttons(busy=False):
+            read.setDisabled(busy)
+            for module, active, button in buttons:
+                value = None if current is None else (current["active"] if module is None
+                                                       else current["modules"].get(module))
+                button.setChecked(value is active)
+                button.setDisabled(busy or (current is not None and current["active"] is None)
+                                   or (module is not None and current is not None and current["active"] is True))
+
+        def update(module=None, active=None):
+            if not self.app.require_connection():
+                set_buttons()
+                return
+            set_buttons(True)
+            status.setText("Checking the DEQ2496…")
+
+            def ok(result):
+                nonlocal current
+                current = result
+                if current["active"] is None:
+                    status.setText("Use the Left and Right tabs in Dual Mono.")
+                elif current["active"]:
+                    status.setText("Whole-unit bypass is on. Turn it off to compare individual modules.")
+                else:
+                    status.setText("Current settings verified from the DEQ2496 display.")
+                set_buttons()
+
+            def failed(message):
+                nonlocal current
+                current = None
+                status.setText(message)
+                set_buttons()
+
+            if active is None:
+                run_bg(self.app.client.read_bypass_status, on_done=ok, on_error=failed)
+            else:
+                run_bg(self.app.client.set_stereo_bypass, active, module, on_done=ok, on_error=failed)
+
+        labels = ("Graphic EQ", "Parametric EQ", "Dynamic EQ", "Dynamics", "Stereo Width", "Limiter")
+        for row, (module, name) in enumerate([(None, "Whole unit"), *zip(BYPASS_MODULES, labels)]):
+            grid.addWidget(QLabel(name), row, 0)
+            for col, active in enumerate((False, True), 1):
+                button = QPushButton("Bypass on" if active else "Bypass off")
+                button.setCheckable(True)
+                button.clicked.connect(lambda _, m=module, a=active: update(m, a))
+                buttons.append((module, active, button))
+                grid.addWidget(button, row, col)
+        read = QPushButton("Read from unit")
+        read.clicked.connect(lambda _: update())
+        layout.addWidget(read, 0, Qt.AlignLeft)
+        layout.addStretch(1)
+        set_buttons()
+        return scroll(body)
 
 
 class UtilityPage(ModulePage):
@@ -173,34 +424,39 @@ class GeqPage(Page):
         self.show_on_unit(0)
         top = QHBoxLayout()
         top.addWidget(self.ctl("geq.mode"))
-        top.addWidget(self.ctl("geq.offset.L"))
-        top.addWidget(self.ctl("geq.offset.R"))
         self.outer.addLayout(top)
+        self.add_module_switches("geq")
+        self.add_eq_profiles("geq")
         tabs = QTabWidget()
-        for ch in ("L", "R"):
+        for ch, label in CHANNEL_TABS:
             w = QWidget()
             v = QVBoxLayout(w)
+            v.addWidget(self.channel_ctl("geq.offset", ch, "Gain offset"))
             bands = QHBoxLayout()
             bands.setSpacing(2)
             for i in range(31):
-                s = BandSlider(PARAMS[f"geq.gain.{i + 1}.{ch}"])
-                self.app.register(s)
-                bands.addWidget(s)
+                slider = BandSlider(PARAMS[f"geq.gain.{i + 1}.{ch if ch != 'S' else 'L'}"])
+                (self.app.register_stereo if ch == "S" else self.app.register)(slider)
+                bands.addWidget(slider)
             v.addLayout(bands, 1)
             tools = QHBoxLayout()
             flat = QPushButton("Flat")
             flat.clicked.connect(lambda _=False, c=ch: self.flat(c))
-            other = "R" if ch == "L" else "L"
-            copy = QPushButton(f"Copy {ch} → {other}")
-            copy.clicked.connect(lambda _=False, a=ch, b=other: self.copy(a, b))
             tools.addWidget(flat)
-            tools.addWidget(copy)
+            if ch != "S":
+                other = "R" if ch == "L" else "L"
+                copy = QPushButton(f"Copy {ch} → {other}")
+                copy.clicked.connect(lambda _=False, a=ch, b=other: self.copy(a, b))
+                tools.addWidget(copy)
             tools.addStretch(1)
             v.addLayout(tools)
-            tabs.addTab(w, "LEFT" if ch == "L" else "RIGHT")
+            tabs.addTab(w, label)
         self.outer.addWidget(tabs, 1)
 
     def flat(self, ch):
+        if ch == "S":
+            self.app.apply_stereo({f"geq.gain.{i + 1}": 30 for i in range(31)})
+            return
         for i in range(31):
             self.app.set_param(f"geq.gain.{i + 1}.{ch}", 30)
 
@@ -221,8 +477,10 @@ class FilterBankPage(Page):
     def __init__(self, app):
         super().__init__(app)
         self.show_on_unit(self.module)
+        self.add_module_switches(self.prefix)
+        self.add_eq_profiles(self.prefix)
         tabs = QTabWidget()
-        for ch in ("L", "R"):
+        for ch, tab_label in CHANNEL_TABS:
             body = QWidget()
             g = QGridLayout(body)
             g.setHorizontalSpacing(10)
@@ -235,8 +493,8 @@ class FilterBankPage(Page):
                 lab = QLabel(label)
                 g.addWidget(lab, r, 0)
                 for col in range(self.count):
-                    key = f"{self.prefix}.{name}.{col + 1}.{ch}"
-                    c = self.ctl(key, "", compact=True)
+                    base = f"{self.prefix}.{name}.{col + 1}"
+                    c = self.channel_ctl(base, ch, "", compact=True)
                     if isinstance(c.w, QSlider):
                         c.w.setMinimumWidth(70)
                         c.value.setMinimumWidth(0)
@@ -245,7 +503,7 @@ class FilterBankPage(Page):
                         c.w.setMinimumWidth(70)
                     g.addWidget(c, r, col + 1)
             g.setRowStretch(len(self.rows) + 1, 1)
-            tabs.addTab(scroll(body), "LEFT" if ch == "L" else "RIGHT")
+            tabs.addTab(scroll(body), tab_label)
         self.outer.addWidget(tabs, 1)
         extra = QHBoxLayout()
         for p in params_in(self.prefix + "."):
@@ -270,6 +528,102 @@ class DeqPage(FilterBankPage):
 
 
 # ====================================================================== HOME / CONNECTION
+
+class DisplayPage(Page):
+    title = "DISPLAY"
+
+    def __init__(self, app):
+        super().__init__(app)
+        controls = QHBoxLayout()
+        self.buttons = {}
+        self.selected = None
+        for group in ("RTA", "Meters"):
+            box = QGroupBox(group)
+            layout = QVBoxLayout(box)
+            for view, (category, label, *_fields) in DISPLAY_VIEWS.items():
+                if category == group:
+                    button = QPushButton(label)
+                    button.setCheckable(True)
+                    button.clicked.connect(lambda _, choice=view: self.capture(choice))
+                    layout.addWidget(button)
+                    self.buttons[view] = button
+            if group == "RTA":
+                layout.addWidget(QLabel("RTA display level (MAX)"))
+                level = QHBoxLayout()
+                self.level = QSlider(Qt.Horizontal)
+                self.level.setRange(0, 12)
+                self.level.setTracking(False)
+                self.level_value = QLabel()
+                self.sync_level()
+                self.level.sliderMoved.connect(lambda raw: self.level_value.setText(f"{-5 * raw} dB"))
+                self.level.valueChanged.connect(self.change_rta_level)
+                level.addWidget(self.level, 1)
+                level.addWidget(self.level_value)
+                layout.addLayout(level)
+                layout.addWidget(dim("Move right to make quieter signals easier to see."))
+            layout.addStretch(1)
+            controls.addWidget(box)
+        self.outer.addLayout(controls)
+        self.preview = LcdView(scale=2.2)
+        self.preview.caption = "DEQ2496 DISPLAY"
+        self.outer.addWidget(self.preview, 1)
+        actions = QHBoxLayout()
+        self.status = dim("Choose a view to show on the unit.")
+        actions.addWidget(self.status, 1)
+        self.refresh = QPushButton("Refresh snapshot")
+        self.refresh.clicked.connect(lambda _: self.capture())
+        actions.addWidget(self.refresh)
+        self.outer.addLayout(actions)
+
+    def sync_level(self):
+        if self.level.isSliderDown():
+            return
+        values = self.app.client.values
+        source = values.get("io.rta_input")
+        main, mic = values.get("rta.upper"), values.get("rta.upper_mic")
+        level = mic if source == 3 else (main if source is not None or main == mic else None)
+        self.level.blockSignals(True)
+        self.level.setValue(level if level is not None else 6)
+        self.level.blockSignals(False)
+        self.level_value.setText(f"{-5 * level} dB" if level is not None else "—")
+
+    def change_rta_level(self, raw):
+        self.level_value.setText(f"{-5 * raw} dB")
+        view = self.selected if self.selected and self.selected.startswith("rta-") else "rta-spectrum"
+        self.capture(view, raw)
+
+    def capture(self, view=None, level=None):
+        if not self.app.require_connection():
+            self.update_buttons()
+            return
+        self.update_buttons(True)
+        self.app.live_hold(True)
+        self.status.setText("Reading the DEQ2496 display…")
+
+        def done(rows):
+            self.preview.set_rows(rows)
+            if view:
+                self.selected = view
+            label = DISPLAY_VIEWS[view][1] if view else None
+            finish(f"{label} · Snapshot updated" if label else "Snapshot updated")
+
+        def finish(message):
+            self.app.live_hold(False)
+            self.status.setText(message)
+            self.update_buttons()
+
+        if view:
+            run_bg(self.app.client.show_display, view, level, on_done=done, on_error=finish)
+        else:
+            run_bg(self.app.client.screenshot, on_done=done, on_error=finish)
+
+    def update_buttons(self, busy=False):
+        self.refresh.setDisabled(busy)
+        self.level.setDisabled(busy)
+        for view, button in self.buttons.items():
+            button.setDisabled(busy)
+            button.setChecked(view == self.selected)
+
 
 class HomePage(Page):
     title = "DEVICE"
@@ -1090,8 +1444,7 @@ class LabPage(Page):
 
 class WizardPage(Page):
     title = "SETUP WIZARD"
-    subtitle = ("Answer a few questions about how you use the DEQ2496. You'll see every change before "
-                "anything is sent, and you can undo it afterwards.")
+    subtitle = "Tell us about your speakers and what you want to improve, then review your setup guide."
 
     def __init__(self, app):
         super().__init__(app)
@@ -1100,18 +1453,27 @@ class WizardPage(Page):
         self.answers: dict = {"purpose": "hifi"}
         self.undo = None
         self.plan = None
+        self._applying = False
         body = QHBoxLayout()
         self.form_host = QWidget()
         self.form = QVBoxLayout(self.form_host)
         self.form.setAlignment(Qt.AlignTop)
         left = scroll(self.form_host)
-        left.setMinimumWidth(520)
+        left.setMinimumWidth(380)
         body.addWidget(left, 1)
         right = QVBoxLayout()
         self.plan_title = QLabel("")
         self.plan_title.setObjectName("h2")
         self.plan_title.setWordWrap(True)
         right.addWidget(self.plan_title)
+        self.guide_heading = QLabel("Start here")
+        right.addWidget(self.guide_heading)
+        self.guide = QPlainTextEdit()
+        self.guide.setReadOnly(True)
+        self.guide.setMaximumHeight(190)
+        right.addWidget(self.guide, 1)
+        self.settings_heading = QLabel("Settings to send")
+        right.addWidget(self.settings_heading)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Setting", "New value", "Why"])
         self.table.verticalHeader().hide()
@@ -1121,7 +1483,8 @@ class WizardPage(Page):
         self.manual = QPlainTextEdit()
         self.manual.setReadOnly(True)
         self.manual.setMaximumHeight(170)
-        right.addWidget(QLabel("Then, on the unit itself:"))
+        self.manual_heading = QLabel("On the unit")
+        right.addWidget(self.manual_heading)
         right.addWidget(self.manual, 1)
         self.bar = QProgressBar()
         self.bar.hide()
@@ -1147,7 +1510,13 @@ class WizardPage(Page):
             it = self.form.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
+        section = None
         for q in self.W.visible_questions(self.answers):
+            if q.get("section") and q["section"] != section:
+                section = q["section"]
+                heading = QLabel(section)
+                heading.setObjectName("h2")
+                self.form.addWidget(heading)
             box = QGroupBox()
             v = QVBoxLayout(box)
             t = QLabel(q["text"])
@@ -1158,7 +1527,10 @@ class WizardPage(Page):
                 v.addWidget(dim(q["help"]))
             qid = q["id"]
             if q["kind"] == "choice":
-                cur = self.answers.setdefault(qid, q["choices"][0]["value"])
+                values = [choice["value"] for choice in q["choices"]]
+                if self.answers.get(qid) not in values:
+                    self.answers[qid] = values[0]
+                cur = self.answers[qid]
                 for ch in q["choices"]:
                     rb = QRadioButton(ch["label"])
                     rb.setChecked(ch["value"] == cur)
@@ -1212,7 +1584,8 @@ class WizardPage(Page):
     def answer(self, qid, val):
         changed = self.answers.get(qid) != val
         self.answers[qid] = val
-        if qid == "purpose" and changed:
+        if changed and any(q["id"] == qid and q.get("refresh") for q in self.W.QUESTIONS):
+            self.apply_btn.setEnabled(False)
             QTimer.singleShot(0, self.rebuild)
         else:
             self.preview()
@@ -1220,28 +1593,40 @@ class WizardPage(Page):
     # -- plan
     def preview(self):
         self.plan = self.W.build_plan(self.answers)
-        self.plan_title.setText(f"{self.plan.title}: {self.plan.summary}  ({len(self.plan.steps)} changes)")
+        self.plan_title.setText(f"{self.plan.title}\n{self.plan.summary}")
+        self.guide.setPlainText("\n\n".join("• " + m for m in self.plan.guidance))
+        self.guide_heading.setVisible(bool(self.plan.guidance))
+        self.guide.setVisible(bool(self.plan.guidance))
         steps = self.plan.steps
         # collapse the 62 "flat" GEQ rows for readability
         rows = [(r["label"], r["display"], r["why"]) for r in self.W.summarize(steps)]
+        self.settings_heading.setText(f"Settings to send ({len(steps)})")
+        self.settings_heading.setVisible(bool(rows))
+        self.table.setVisible(bool(rows))
         self.table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             for j, t in enumerate(r):
                 self.table.setItem(i, j, QTableWidgetItem(t))
         self.table.resizeColumnsToContents()
+        self.table.resizeRowsToContents()
+        self.manual_heading.setVisible(bool(self.plan.manual))
+        self.manual.setVisible(bool(self.plan.manual))
+        self.apply_btn.setEnabled(bool(steps) and not self._applying)
         self.manual.setPlainText("\n\n".join("• " + m for m in self.plan.manual))
 
     def do_apply(self):
-        if not self.app.require_connection() or not self.plan:
+        if self._applying or not self.plan or not self.plan.steps or not self.app.require_connection():
             return
-        if not confirm(self, "Apply setup", f"Send {len(self.plan.steps)} changes to the DEQ2496?\n\n"
+        plan = self.plan
+        if not confirm(self, "Apply setup", f"Send {len(plan.steps)} changes to the DEQ2496?\n\n"
                        "The current settings are read first so you can undo.", danger=False):
             return
+        self._applying = True
         self.apply_btn.setEnabled(False)
-        self.bar.setRange(0, len(self.plan.steps))
+        self.undo_btn.setEnabled(False)
+        self.bar.setRange(0, len(plan.steps))
         self.bar.show()
         self.app.live_hold(True)
-        plan = self.plan
 
         def work():
             return self.W.apply_plan(self.app.client, plan,
@@ -1249,7 +1634,8 @@ class WizardPage(Page):
 
         def ok(undo):
             self.undo = undo
-            self.apply_btn.setEnabled(True)
+            self._applying = False
+            self.apply_btn.setEnabled(bool(self.plan.steps))
             self.undo_btn.setEnabled(True)
             self.bar.hide()
             self.app.live_hold(False)
@@ -1259,7 +1645,9 @@ class WizardPage(Page):
             self.app.grab_screen()
 
         def bad(msg):
-            self.apply_btn.setEnabled(True)
+            self._applying = False
+            self.apply_btn.setEnabled(bool(self.plan.steps))
+            self.undo_btn.setEnabled(bool(self.undo))
             self.bar.hide()
             self.app.live_hold(False)
             error(self, msg)
@@ -1270,7 +1658,7 @@ class WizardPage(Page):
         self.bar.setValue(n)
 
     def do_undo(self):
-        if not self.undo or not self.app.require_connection():
+        if self._applying or not self.undo or not self.app.require_connection():
             return
         if confirm(self, "Undo", "Put the unit back the way it was before the wizard?", danger=False):
             try:

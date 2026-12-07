@@ -48,17 +48,24 @@ class Transport:
 
 
 def list_ports() -> tuple[list[str], list[str]]:
-    """(input names, output names). Empty lists if python-rtmidi is missing."""
+    """Return input and output names, or empty lists when MIDI is unavailable."""
     try:
         import rtmidi
     except ImportError:
         return [], []
-    mi, mo = rtmidi.MidiIn(), rtmidi.MidiOut()
+
+    mi = mo = None
     try:
+        mi = rtmidi.MidiIn()
+        mo = rtmidi.MidiOut()
         return mi.get_ports(), mo.get_ports()
+    except rtmidi.SystemError:
+        return [], []
     finally:
-        mi.delete()
-        mo.delete()
+        if mi is not None:
+            mi.delete()
+        if mo is not None:
+            mo.delete()
 
 
 def guess_ports(ins: list[str], outs: list[str], strict: bool = False) -> tuple[str | None, str | None]:

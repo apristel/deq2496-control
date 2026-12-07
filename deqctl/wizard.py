@@ -15,77 +15,134 @@ from .params import DYN_RATIO, PARAMS
 # ------------------------------------------------------------------ questions
 
 PURPOSES = [
-    ("hifi", "Home listening (hi-fi, music room)",
-     "Even out how your room colours the sound, protect your speakers, keep it natural."),
-    ("sub", "Home theatre / adding a subwoofer",
-     "Tame room boom, line up speakers at different distances."),
-    ("live", "Live sound / PA with microphones",
-     "Stop feedback howls, cut stage rumble, keep levels safe."),
-    ("studio", "Studio monitors / mixing",
-     "Flat, honest sound and a safety limiter. Nothing that colours your mixes."),
-    ("voice", "Voice: podcast, streaming, broadcast",
-     "Clear, even, punchy voice: rumble cut, presence, gentle compression."),
-    ("ham", "Ham radio transmit audio (SSB / eSSB)",
-     "Shape mic audio to the transmit bandwidth, add punch and keep peaks under control."),
-    ("measure", "Measuring only (RTA / level meter)",
-     "Use it as a real-time analyser and meter. Audio stays untouched."),
+    ("hifi", "Music at home", "Get the balance you want from records, streaming or CDs."),
+    ("sub", "Home theater and TV", "Make dialogue easier to hear or get bass under control."),
+    ("live", "Live band or small PA", "Get clear vocals and deal with stage rumble or mic feedback."),
+    ("studio", "Studio monitors and mixing", "Set up a reliable listening position for making mixes."),
+    ("voice", "Podcast, streaming or spoken voice", "Reduce mic rumble and even out a voice."),
+    ("ham", "Ham radio transmit audio (SSB / eSSB)", "Shape voice to fit your transmit bandwidth."),
+    ("measure", "Measure sound or check levels", "See what is happening with the built-in analyzer."),
 ]
 
+LISTENING = ["hifi", "sub", "studio"]
+SPEAKER_USES = [*LISTENING, "live"]
+EQ_USES = [*SPEAKER_USES, "voice", "ham"]
+
+
+def _choices(*items):
+    return [dict(value=value, label=label, **({"help": help_text[0]} if help_text else {}))
+            for value, label, *help_text in items]
+
+
 QUESTIONS = [
-    {"id": "purpose", "text": "What will you mainly use the DEQ2496 for?", "kind": "choice",
-     "choices": [{"value": v, "label": l, "help": h} for v, l, h in PURPOSES]},
-    {"id": "input", "text": "How is the sound coming in?", "kind": "choice",
-     "help": "Look at which sockets on the back of the unit are plugged in.",
-     "choices": [{"value": "analog", "label": "Analog (XLR / jack cables)"},
-                 {"value": "optical", "label": "Digital optical (TOSLINK)"},
-                 {"value": "aes", "label": "Digital XLR (AES/EBU or S/PDIF)"},
-                 {"value": "keep", "label": "Not sure / leave as it is"}]},
-    {"id": "start_flat", "text": "Start from a clean slate?", "kind": "bool", "default": True,
-     "help": "Sets all 31 graphic EQ sliders to 0 and switches off any parametric EQ filters first, so "
-             "old settings don't stack up with the new ones.",
-     "show_if": {"purpose": ["hifi", "sub", "live", "studio", "voice", "ham"]}},
-    {"id": "tone", "text": "How would you like it to sound?", "kind": "choice",
+    {"id": "purpose", "section": "Your setup", "text": "What are you setting up?", "kind": "choice",
+     "refresh": True, "choices": _choices(*PURPOSES)},
+    {"id": "speakers", "text": "What speakers are on this sound system?", "kind": "choice",
+     "help": "Pick the closest match. The DEQ2496 goes before a power amp or powered speakers.",
+     "show_if": {"purpose": SPEAKER_USES},
+     "choices": _choices(("unknown", "Not sure"),
+                         ("compact", "Small or bookshelf speakers"),
+                         ("tower", "Floorstanding speakers"),
+                         ("monitors", "Nearfield studio monitors"),
+                         ("pa", "PA speakers or stage monitors"),
+                         ("surround", "Soundbar or surround-sound system"))},
+    {"id": "speaker_eq", "text": "Does this speaker pair use its own equalizer or processor?", "kind": "choice",
+     "show_if": {"purpose": SPEAKER_USES},
+     "help": "Some speakers depend on a separate box to shape their sound or protect their drivers.",
+     "choices": _choices(("unknown", "None / not sure"),
+                         ("bose901", "Bose 901 with its active equalizer"),
+                         ("dedicated", "A different speaker-specific EQ or processor"))},
+    {"id": "subwoofer", "text": "How is your subwoofer connected?", "kind": "choice",
+     "help": "The crossover sends bass to the sub and, in many systems, keeps that bass out of the main speakers.",
+     "show_if": {"purpose": SPEAKER_USES},
+     "choices": _choices(("unknown", "Not sure"),
+                         ("none", "I don't have a subwoofer"),
+                         ("managed", "My receiver, mixer or speaker processor handles it"),
+                         ("separate", "The sub has its own input or built-in crossover"))},
+    {"id": "signal_path", "text": "Which signal runs through the DEQ2496?", "kind": "choice",
+     "help": "Follow the cables from the DEQ2496 outputs. It processes two channels.",
+     "show_if": {"purpose": SPEAKER_USES}, "refresh": True,
+     "choices": _choices(("unknown", "Not sure"),
+                         ("stereo", "A stereo speaker pair fed by a mixer or other source"),
+                         ("avr_front", "AV receiver front L/R pre-outs to a separate amp or powered speakers"),
+                         ("receiver", "A stereo digital feed from a TV or source"),
+                         ("pa_main", "The whole PA mix, with instruments and voices"),
+                         ("pa_voice", "A dedicated vocal mic feed or vocal group"))},
+    {"id": "center", "text": "Where does movie dialogue usually come from?", "kind": "choice",
+     "show_if": {"purpose": ["sub"], "signal_path": ["stereo", "avr_front"]},
+     "choices": _choices(("unknown", "Not sure"),
+                         ("separate", "A separate center speaker"),
+                         ("phantom", "The front left/right speakers (no separate center)"))},
+    {"id": "input", "text": "Which DEQ2496 input is carrying the audio?", "kind": "choice",
+     "show_if": {"purpose": EQ_USES},
+     "help": "Choose the socket in use. Leaving it alone keeps your current input selection.",
+     "choices": _choices(("keep", "Keep the current input / not sure"),
+                         ("analog", "Analog MAIN IN (left/right XLR)"),
+                         ("optical", "Digital optical (TOSLINK)"),
+                         ("aes", "Digital XLR (AES/EBU)"))},
+
+    {"id": "tone", "section": "What you want to improve", "text": "What would you like to hear?", "kind": "choice",
      "show_if": {"purpose": ["hifi", "sub"]},
-     "choices": [{"value": "neutral", "label": "Neutral (no change)"},
-                 {"value": "warm", "label": "A little warmer (more bass, softer treble)"},
-                 {"value": "bright", "label": "A little brighter (more detail and air)"},
-                 {"value": "loudness", "label": "Fuller at low volume (late-night listening)"}]},
-    {"id": "rumble", "text": "Cut very deep rumble you can't really hear (below 25-30 Hz)?", "kind": "bool",
-     "default": True, "show_if": {"purpose": ["hifi", "sub", "studio"]},
-     "help": "Saves amplifier power and keeps woofers from flapping on records or wind noise."},
-    {"id": "voice_type", "text": "Whose voice is it mostly?", "kind": "choice",
-     "show_if": {"purpose": ["voice", "ham"]},
-     "choices": [{"value": "low", "label": "Deeper voice"}, {"value": "high", "label": "Higher voice"}]},
-    {"id": "ssb", "text": "Which transmit bandwidth?", "kind": "choice", "show_if": {"purpose": ["ham"]},
-     "choices": [{"value": "ssb", "label": "Standard SSB (about 100 Hz - 2.9 kHz)"},
-                 {"value": "essb", "label": "Wide eSSB (about 50 Hz - 4 kHz)"}]},
-    {"id": "compress", "text": "How much should loud and quiet parts be evened out?", "kind": "choice",
+     "choices": _choices(("neutral", "Start with the sound I already have"),
+                         ("boomy", "Bass that sounds less boomy"),
+                         ("dialogue", "Clearer dialogue or vocals"),
+                         ("harsh", "Softer, less tiring treble"),
+                         ("warm", "A little more warmth"),
+                         ("bright", "A little more brightness"),
+                         ("loudness", "Fuller sound at low volume"))},
+    {"id": "voice_type", "section": "What you want to improve", "text": "Whose voice is it mostly?",
+     "kind": "choice", "show_if": {"purpose": ["voice", "ham"]},
+     "choices": _choices(("low", "Deeper voice"), ("high", "Higher voice"))},
+    {"id": "ssb", "text": "Which transmit bandwidth does your radio support?", "kind": "choice",
+     "show_if": {"purpose": ["ham"]},
+     "choices": _choices(("ssb", "Standard SSB (about 100 Hz to 2.9 kHz)"),
+                         ("essb", "Wide eSSB (about 50 Hz to 4 kHz)"))},
+    {"id": "start_flat", "section": "What you want to improve", "text": "Replace existing graphic and parametric EQ with a fresh starting point?",
+     "kind": "bool", "default": False, "show_if": {"purpose": EQ_USES},
+     "help": "Choose Yes to zero the 31 graphic EQ sliders and replace the numbered parametric EQ filters. "
+             "Choose No to keep your current EQ and see the suggested adjustments in the guide."},
+    {"id": "rumble", "text": "Reduce deep noise from turntables, handling or the stage?", "kind": "bool",
+     "default": False, "show_if": {"purpose": ["hifi", "studio", "live"]},
+     "help": "A low cut rolls off the lowest frequencies. It also reduces any wanted bass below its cutoff."},
+    {"id": "compress", "text": "Should loud parts be brought closer to quiet parts?", "kind": "choice",
      "show_if": {"purpose": ["hifi", "sub", "live", "voice", "ham"]},
-     "choices": [{"value": "none", "label": "Not at all"},
-                 {"value": "light", "label": "A little (barely noticeable)"},
-                 {"value": "medium", "label": "Noticeably (easier background listening, clearer voice)"},
-                 {"value": "heavy", "label": "A lot (broadcast-style punch)"}]},
-    {"id": "limiter", "text": "Add a safety limiter to protect speakers and amps from sudden peaks?",
-     "kind": "bool", "default": True, "show_if": {"purpose": ["hifi", "sub", "live", "studio", "voice", "ham"]}},
-    {"id": "feedback", "text": "Turn on the automatic feedback destroyer (stops microphone howling)?",
-     "kind": "bool", "default": True, "show_if": {"purpose": ["live"]}},
-    {"id": "distance", "text": "Are the left and right speakers different distances from where you sit?",
-     "kind": "distance", "show_if": {"purpose": ["hifi", "sub", "studio"]},
-     "help": "Measure from your ears to each speaker. Leave both the same if they're equal. "
-             "The nearer speaker gets delayed so both arrive together."},
-    {"id": "mic", "text": "Do you have a measurement microphone plugged into the RTA input?", "kind": "choice",
-     "choices": [{"value": "no", "label": "No"},
-                 {"value": "phantom", "label": "Yes, it needs phantom power (most measurement mics, e.g. ECM8000)"},
-                 {"value": "nophantom", "label": "Yes, it does not need phantom power"}]},
+     "help": "A compressor turns down sound above its threshold. More compression makes levels steadier.",
+     "choices": _choices(("none", "Keep my current dynamics"),
+                         ("light", "A little (gentler peaks)"),
+                         ("medium", "A noticeable amount (steadier voice or late-night listening)"),
+                         ("heavy", "A lot (broadcast-style voice)"))},
+    {"id": "limiter", "text": "Set a lower peak ceiling inside the DEQ2496?", "kind": "bool",
+     "default": False, "show_if": {"purpose": EQ_USES},
+     "help": "A limiter catches peaks at the selected level. Amplifier gain and speaker limits determine "
+             "how loud the speakers get."},
+    {"id": "feedback", "text": "Help control mic squeals on this vocal feed?", "kind": "bool", "default": False,
+     "show_if": {"purpose": ["live"], "signal_path": ["pa_voice"]},
+     "help": "The Feedback Destroyer (FBD) can cut narrow peaks when you assign filters on the unit."},
+    {"id": "distance", "section": "Optional measurements", "text": "How far away are the two main speakers?",
+     "kind": "distance", "show_if": {"purpose": LISTENING, "signal_path": ["stereo"]},
+     "help": "Measure from your usual listening spot to each speaker to delay the nearer one. "
+             "Leave blank if the distances are equal or another device already sets speaker distances."},
+    {"id": "mic", "section": "Optional measurements", "text": "Is a measurement mic connected to RTA/MIC?",
+     "kind": "choice", "show_if": {"purpose": [*SPEAKER_USES, "measure"]},
+     "help": "RTA shows how much energy is in each frequency range. Check your mic's power spec first.",
+     "choices": _choices(("no", "No / not sure (keep current settings)"),
+                         ("nophantom", "Yes, it doesn't need phantom power"),
+                         ("phantom", "Yes, it supports the DEQ2496's +15 V phantom power"))},
 ]
 
 
 def visible_questions(answers: dict) -> list[dict]:
+    answers = {"purpose": "hifi", **answers}
     out = []
     for q in QUESTIONS:
         cond = q.get("show_if")
         if cond and not all(answers.get(k) in v for k, v in cond.items()):
             continue
+        if q["id"] == "signal_path":
+            paths = {"unknown", "pa_main", "pa_voice"} if answers.get("purpose") == "live" else {
+                "unknown", "stereo", "avr_front", "receiver"
+            }
+            q = {**q, "choices": [c for c in q["choices"] if c["value"] in paths]}
         out.append(q)
     return out
 
@@ -145,11 +202,13 @@ class Plan:
     title: str
     summary: str
     steps: list[Step] = field(default_factory=list)
-    manual: list[str] = field(default_factory=list)   # things the user does on the unit itself
+    manual: list[str] = field(default_factory=list)
+    guidance: list[str] = field(default_factory=list)
 
     def to_json(self):
         return {"title": self.title, "summary": self.summary,
-                "steps": [s.to_json() for s in self.steps], "manual": self.manual}
+                "steps": [s.to_json() for s in self.steps], "manual": self.manual,
+                "guidance": self.guidance}
 
 
 class _Builder:
@@ -181,146 +240,240 @@ class _Builder:
         self.both(f"byp.{mod}", 1 if on else 0, why)
 
 
+PURPOSE_GUIDANCE = {
+    "hifi": "Play a familiar track at your usual volume. Use one small change at a time and compare at the same volume.",
+    "sub": "Play a familiar scene at your usual volume. Check where the dialogue and bass are coming from "
+           "before choosing an adjustment.",
+    "live": "Start with mixer gains and speaker placement. Keep PA speakers in front of open vocal mics and "
+            "lower the affected mic if you hear ringing.",
+    "studio": "Match speaker height and distance, then compare a familiar reference mix at your normal working level.",
+    "voice": "Get close to the mic, use a pop filter and leave room on the input meter for your loudest words.",
+    "ham": "Check the radio's transmit bandwidth and monitor your voice using your radio's recommended test procedure.",
+    "measure": "The real-time analyzer (RTA) displays how loud each band is. Use the main input to check the signal "
+               "itself, or a measurement microphone to check how it sounds in the room.",
+}
+
+SPEAKER_GUIDANCE = {
+    "compact": "Small speakers can run out of travel on deep bass. If they strain, reduce the bass or use a sub "
+               "with a crossover that also filters bass out of the main speakers.",
+    "tower": "If bass sounds heavy, try moving the speakers away from corners and comparing from the same seat.",
+    "monitors": "Aim the monitors toward your ears and set both to the same gain. Reflections off a desk can color voices.",
+    "pa": "Use the loudspeaker maker's recommended processing and crossover settings, especially with a separate power amp.",
+    "surround": "Keep channel levels, speaker distances and bass management in the receiver or soundbar. "
+                "The DEQ2496 only affects the channels that actually pass through it.",
+}
+
+SUB_GUIDANCE = {
+    "managed": "Keep the existing crossover and subwoofer timing in the device that manages the sub. "
+               "Check the sub level there before using EQ to compensate.",
+    "separate": "Set the sub's level and crossover where it is connected. Its crossover may only filter the sub, "
+                "so check whether the main speakers still get full bass.",
+}
+
+TONE_GUIDANCE = {
+    "boomy": "Try a different seat or sub position first. If the same bass note still sticks out, measure that peak "
+             "and try a small, narrow cut in parametric EQ (PEQ). A dip that moves when you move is a poor target for boosting.",
+    "dialogue": "Listen for boxy or muffled voices first. A small cut to the lower mids can help when "
+                "the voices actually pass through the DEQ2496.",
+    "loudness": "Try the low-volume preset at your actual listening level. "
+                "Turn it back off before listening loudly if the bass sounds overloaded.",
+}
+
+
 def build_plan(a: dict) -> Plan:
     purpose = a.get("purpose", "hifi")
+    title = next((label for value, label, _ in PURPOSES if value == purpose), purpose)
     b = _Builder()
-    title = dict((v, l) for v, l, _ in PURPOSES).get(purpose, purpose)
+    guide = [PURPOSE_GUIDANCE[purpose]] if purpose in PURPOSE_GUIDANCE else []
+    speakers = a.get("speakers")
+    subwoofer = a.get("subwoofer")
+    speaker_eq = a.get("speaker_eq")
+    path = a.get("signal_path")
+    tone = a.get("tone", "neutral")
+    center = a.get("center", "unknown")
+    if purpose in SPEAKER_USES:
+        if speakers in SPEAKER_GUIDANCE:
+            guide.append(SPEAKER_GUIDANCE[speakers])
+        if speaker_eq == "bose901":
+            guide.append("Keep the correct Bose 901 active equalizer in the line-level path to the power amp. "
+                         "Compare DEQ bypass with the Bose equalizer still engaged. Start with the DEQ flat "
+                         "and keep the level low when testing.")
+            guide.append("Power down the amp before swapping speakers. When testing ordinary speakers, take the "
+                         "Bose equalizer out of their signal path and start with a flat DEQ.")
+        elif speaker_eq == "dedicated":
+            guide.append("Keep the speaker maker's tuning, crossover and protection in the signal path. "
+                         "Compare small DEQ changes with that processing still active.")
+        if subwoofer in SUB_GUIDANCE:
+            guide.append(SUB_GUIDANCE[subwoofer])
+        elif subwoofer == "unknown" and purpose == "sub":
+            guide.append("Trace the subwoofer cable to see which device controls its level and crossover.")
+        if path == "avr_front":
+            guide.append("Connect the receiver's front left/right line-level pre-outs to the DEQ2496 MAIN IN. "
+                         "Send MAIN OUT to a separate power amp or powered speakers. The receiver's amplified "
+                         "speaker terminals cannot feed MAIN IN.")
+            guide.append("Use PEQ to tame a measured peak or adjust the front speakers' tonal balance. "
+                         "After changing EQ, recheck front-channel levels and distances in the receiver using "
+                         "its calibration procedure. Its center, surround and separate sub outputs are outside this EQ path.")
+        elif path == "receiver":
+            guide.append("Check that the DEQ2496 is getting two-channel PCM on a digital connection. "
+                         "Use the receiver for decoding surround formats and setting speaker distances.")
+        elif path == "pa_main" and purpose == "live":
+            guide.append("Use the mixer's low cut on individual vocal channels to keep kick and bass in the PA mix.")
+    if purpose == "sub" and tone == "dialogue":
+        if center == "separate" and path in ("stereo", "avr_front"):
+            guide.append("A separate center speaker carries most movie dialogue. Adjust its level or dialogue "
+                         "mode in the receiver. The DEQ2496 can still refine the tonal balance of the front L/R pair.")
+        elif center == "phantom" and path in ("stereo", "avr_front"):
+            guide.append("When the front pair creates the center image, its EQ also affects dialogue. "
+                         "Try a small lower-mid cut if voices sound boxy, then compare against bypass.")
+        else:
+            guide.append("Find which speaker plays dialogue. Adjust a separate center speaker in the receiver, "
+                         "or choose the front-pair option here if you hear dialogue from left and right only.")
+    elif purpose in ("hifi", "sub") and tone in TONE_GUIDANCE:
+        guide.append(TONE_GUIDANCE[tone])
 
-    # ---- input
     inp = a.get("input", "keep")
-    if inp != "keep":
-        b.set("io.input", {"analog": 0, "optical": 1, "aes": 3}[inp], "Where your sound comes in")
-        if inp != "analog":
-            b.manual.append("Digital input: on the unit, press I/O and check the CLOCK setting follows the "
-                            "digital input, so the sound doesn't click or drop out.")
+    inputs = {"analog": 0, "optical": 1, "aes": 3}
+    if purpose != "measure" and inp in inputs:
+        b.set("io.input", inputs[inp], "Select the socket that carries the audio")
 
-    # ---- clean slate
-    if a.get("start_flat", True) and purpose != "measure":
+    # Propose a small number of filters. A fresh EQ is the user's permission
+    # to write over the numbered slots.
+    filters = []
+    if purpose in ("hifi", "studio") and a.get("rumble"):
+        if subwoofer in ("none", "managed"):
+            filters.append((25, 0, PEQ_LC, "Roll off deep record or stand rumble below 25 Hz"))
+        else:
+            guide.append("Check which signal feeds the sub before applying a low cut. It could remove wanted bass.")
+    if purpose in ("hifi", "sub"):
+        bass_lift = speaker_eq != "bose901" and (speakers != "compact" or subwoofer == "managed")
+        if tone == "warm":
+            if bass_lift:
+                filters.append((120, 1, PEQ_LS12, "Gently lift the bass for warmth"))
+            filters.append((8000, -1.5, PEQ_HS6, "Soften the top end for warmth"))
+        elif tone == "bright":
+            filters.append((8000, 1.5, PEQ_HS6, "Lift the highest frequencies slightly"))
+        elif tone == "dialogue" and ((purpose == "hifi" and path == "stereo") or
+                                     (purpose == "sub" and path in ("stereo", "avr_front") and center == "phantom")):
+            filters.append((250, -1.5, PEQ_BW["1"], "Reduce boxiness in dialogue carried by the front pair"))
+        elif tone == "harsh":
+            filters.append((6000, -1.5, PEQ_HS6, "Soften bright cymbals and sharp consonants"))
+        elif tone == "loudness":
+            if bass_lift:
+                filters.append((100, 2, PEQ_LS12, "Restore a little bass at low volume"))
+            filters.append((10000, 1, PEQ_HS6, "Restore a little treble at low volume"))
+        if not bass_lift and tone in ("warm", "loudness"):
+            if speaker_eq == "bose901":
+                guide.append("Start without an extra bass boost. The Bose equalizer already shapes the bass for these speakers.")
+            else:
+                guide.append("Try the softer balance first. A bass boost can use up a small speaker's headroom quickly.")
+    elif purpose == "live":
+        if a.get("rumble") and path == "pa_voice":
+            filters.append((80, 0, PEQ_LC, "Roll off mic handling and stage rumble on the vocal feed"))
+        elif a.get("rumble") and path != "pa_main":
+            guide.append("For stage rumble, use the mixer's low cut on the affected mic channel.")
+        if a.get("feedback") and path == "pa_voice":
+            b.both("fbd.active", 1, "Enable feedback suppression on the dedicated vocal feed")
+            b.manual.append("On the FBD page, assign an unused filter to AUTO for moving mics or SNGL for a fixed mic. "
+                            "Check the result at a comfortable soundcheck level.")
+    elif purpose == "ham":
+        essb = a.get("ssb") == "essb"
+        low_hz, high_hz = (50, 4000) if essb else (100, 2900)
+        filters.extend([(low_hz, 0, PEQ_LC, "Roll off lows below the transmit band"),
+                        (high_hz, 0, PEQ_HC, "Roll off highs above the transmit band")])
+    elif purpose == "voice":
+        hz = 100 if a.get("voice_type") == "high" else 80
+        filters.extend([(hz, 0, PEQ_LC, "Roll off desk thumps and mic rumble"),
+                        (300, -1.5, PEQ_BW["1"], "Make a boxy voice sound clearer")])
+    elif purpose == "measure":
+        b.set("menu.select", 9, "Show the real-time analyzer")
+        b.set("rta.channel", 2, "Show the left and right signal together")
+        b.set("rta.rate", 1, "Use a steady, readable update speed")
+        b.set("rta.peak", 2, "Hold peaks briefly so you can see them")
+
+    if purpose in EQ_USES and a.get("start_flat") is True:
         for i in range(1, 32):
             b.both(f"geq.gain.{i}", 30, "Clean slate: graphic EQ flat")
         for n in range(1, 11):
             b.both(f"peq.mode.{n}", 0, "Clean slate: parametric filters off")
+        for hz, db, shape, why in filters:
+            b.peq(hz, db, shape, why)
+        b.bypass("peq", False, "Turn on the PEQ module so these filters are heard")
+        b.bypass("geq", False, "Leave the graphic EQ ready for adjustment")
+    elif filters:
+        for hz, db, shape, why in filters:
+            shape_name = PARAMS["peq.bw.1.L"].display(shape)
+            setting = f"{shape_name} at {hz:,} Hz"
+            if db:
+                setting += f", {db:+g} dB"
+            guide.append(f"To try this by hand, use an unused PEQ filter. {setting}. {why}.")
+    if purpose in EQ_USES and a.get("start_flat") is not True and not filters:
+        guide.append("Graphic EQ (GEQ) has fixed sliders for broad shaping. Parametric EQ (PEQ) lets you "
+                     "choose the exact frequency and how wide an area to change.")
 
-    # ---- purpose specifics
     comp = a.get("compress", "none")
-    if purpose in ("hifi", "sub", "studio"):
-        if a.get("rumble", True):
-            b.peq(25 if purpose != "studio" else 20, 0, PEQ_LC, "Cut sub-audible rumble")
-        tone = a.get("tone", "neutral")
-        if tone == "warm":
-            b.peq(120, 2.0, PEQ_LS12, "Warmer: gentle bass lift")
-            b.peq(8000, -1.5, PEQ_HS6, "Warmer: slightly softer treble")
-        elif tone == "bright":
-            b.peq(10000, 2.0, PEQ_HS6, "Brighter: a little more air and detail")
-        elif tone == "loudness":
-            b.peq(80, 4.0, PEQ_LS12, "Fuller at low volume: bass lift")
-            b.peq(12000, 2.0, PEQ_HS6, "Fuller at low volume: treble lift")
-        b.bypass("peq", False, "Parametric EQ active")
-        b.bypass("geq", False, "Graphic EQ active")
-        if purpose == "sub":
-            b.manual.append("Subwoofer: room boom is usually one or two bass notes. Use the RTA with a measurement "
-                            "mic to find the tallest bar below 150 Hz, then cut it with a narrow PEQ filter "
-                            "(PEQ page: frequency of the peak, about -6 dB, bandwidth 1/6 oct).")
-        if purpose == "studio":
-            comp = "none"
+    if purpose in ("hifi", "sub", "live", "voice", "ham") and comp in ("light", "medium", "heavy"):
+        thr, ratio = {"light": (18, "1:1.5"), "medium": (22, "1:2.5"), "heavy": (26, "1:4")}[comp]
+        is_voice = purpose in ("ham", "voice") or path == "pa_voice"
+        b.both("dyn.mode", 1, "Use compression to tame louder parts")
+        b.both("dyn.thresh", thr, f"Start reducing peaks above -{thr} dB")
+        b.both("dyn.ratio", DYN_RATIO.index(ratio), "Set how much a peak is reduced above the threshold")
+        b.both("dyn.attack", r_attack(10 if is_voice else 30), "How quickly compression kicks in")
+        b.both("dyn.release", r_release(200 if is_voice else 400), "How quickly normal level returns")
+        b.both("dyn.knee", 10, "Ease into compression near the threshold")
+        b.both("dyn.mgain", r_mgain(0), "Leave output gain at unity for the first comparison")
+        b.bypass("dyn", False, "Turn on the compressor")
+        guide.append("Watch the gain-reduction meter on the loudest parts. If the change sounds too strong, "
+                     "raise the threshold toward 0 dB so less of the signal is compressed.")
+    if purpose in EQ_USES and a.get("limiter"):
+        b.both("dyn.lim_thresh", 30, "Catch digital peaks at -3 dB relative to full scale")
+        b.both("dyn.lim_hold", round(200 * math.log(5 / 0.1) / math.log(1000 / 0.1)),
+               "Hold the peak reduction for about 5 ms")
+        b.both("dyn.lim_release", r_release(150), "Recover smoothly after a peak")
+        b.bypass("limit", False, "Use the selected limiter ceiling")
+        guide.append("The digital limiter cannot tell how much power your amplifier is sending to the speakers. "
+                     "Set amplifier and speaker limits using their own specifications.")
 
-    elif purpose == "live":
-        b.peq(80, 0, PEQ_LC, "Cut stage rumble and handling noise below 80 Hz")
-        b.bypass("peq", False, "Parametric EQ active")
-        if a.get("feedback", True):
-            b.both("fbd.active", 1, "Feedback destroyer on")
-            b.set("fbd.depth", 81, "Cuts up to -36 dB on a howling note")
-            b.manual.append("Feedback destroyer: the filters it sets appear on the PEQ page as AUTO / SNGL. "
-                            "For best results, raise the mic gain slowly during soundcheck until it rings, "
-                            "and let the FBD catch each ring.")
+    # Older clients omitted signal_path. A supplied distance was their opt-in.
+    if (purpose in LISTENING and path == "stereo") or (purpose in ("hifi", "studio") and path is None):
+        d = a.get("distance")
+        if isinstance(d, dict):
+            try:
+                dl, dr = float(d.get("left", 0)), float(d.get("right", 0))
+            except (TypeError, ValueError, OverflowError):
+                dl = dr = 0
+            unit = d.get("unit", "ft")
+            if all(math.isfinite(x) and x > 0 for x in (dl, dr)) and dl != dr and unit in ("ft", "m"):
+                speed = 1125.0 if unit == "ft" else 343.0
+                ms = abs(dl - dr) / speed * 1000
+                near, far = ("L", "R") if dl < dr else ("R", "L")
+                if 0.02 <= ms <= 300:
+                    b.set("io.delay_path", 0, "Apply timing to the main stereo outputs")
+                    b.set("io.delay_unit", 0, "Show delay in milliseconds")
+                    b.set(f"io.delay.{near}", round(ms / 0.02),
+                          f"Delay the nearer speaker by {ms:.2f} ms so sound reaches this seat together")
+                    b.set(f"io.delay.{far}", 0, "The farther speaker keeps zero delay")
+                elif ms > 300:
+                    guide.append("The distance difference exceeds the available delay. Check the numbers and units.")
 
-    elif purpose in ("voice", "ham"):
-        low = a.get("voice_type", "low") == "low"
-        if purpose == "ham":
-            essb = a.get("ssb", "ssb") == "essb"
-            b.peq(50 if essb else 100, 0, PEQ_LC, "Remove sound below the transmit bandwidth")
-            b.peq(4000 if essb else 2900, 0, PEQ_HC, "Remove sound above the transmit bandwidth")
-            b.peq(2200 if essb else 1800, 3.0, PEQ_BW["1"], "Presence: helps the voice cut through")
-            b.peq(300 if low else 400, -2.0, PEQ_BW["1"], "Less muddiness")
-            b.manual.append("Set your radio's mic gain and ALC so the DEQ2496's limiter, not the radio, "
-                            "does the peak control. Check on the radio that ALC barely moves.")
-        else:
-            b.peq(80 if low else 100, 0, PEQ_LC, "Cut rumble, desk thumps and plosive pops")
-            b.peq(250 if low else 350, -2.0, PEQ_BW["1"], "Less boxiness / muddiness")
-            b.peq(3500, 2.5, PEQ_BW["1"], "Presence: clearer, more understandable voice")
-            b.peq(7000, -2.0, PEQ_BW["1/3"], "Soften harsh 's' sounds")
-        b.bypass("peq", False, "Parametric EQ active")
-        if comp == "none":
-            comp = "medium"
-
-    elif purpose == "measure":
-        b.set("menu.select", 9, "Show the analyser on the unit")
-        b.set("rta.channel", 2, "Analyse left + right")
-        b.set("rta.rate", 1, "Medium speed: steady but responsive")
-        b.set("rta.peak", 2, "Show peaks for a moment")
-
-    # ---- dynamics
-    if purpose != "measure":
-        if comp != "none":
-            thr, ratio, mk = {"light": (20, "1:1.5", 1.5), "medium": (24, "1:2.5", 3.0),
-                              "heavy": (28, "1:4", 5.0)}[comp]
-            b.both("dyn.mode", 1, "Compressor")
-            b.both("dyn.thresh", thr, f"Compressor starts working at -{thr} dB")
-            b.both("dyn.ratio", DYN_RATIO.index(ratio), f"Strength {ratio}")
-            b.both("dyn.attack", r_attack(10 if purpose in ("voice", "ham") else 30), "How fast it reacts")
-            b.both("dyn.release", r_release(200 if purpose in ("voice", "ham") else 400), "How fast it lets go")
-            b.both("dyn.knee", 10, "Smooth, gentle onset")
-            b.both("dyn.mgain", r_mgain(mk), "Bring the level back up after compressing")
-            b.bypass("dyn", False, "Dynamics active")
-        if a.get("limiter", True):
-            b.both("dyn.lim_thresh", 10 if purpose in ("live", "voice", "ham") else 5,
-                   "Safety ceiling just below full scale")
-            b.both("dyn.lim_hold", r_attack(5), "Short hold")
-            b.both("dyn.lim_release", r_release(150), "Quick, smooth recovery")
-            b.bypass("limit", False, "Limiter active")
-            b.bypass("dyn", False, "Dynamics active")
-
-    # ---- speaker distance
-    d = a.get("distance") or {}
-    try:
-        dl, dr = float(d.get("left", 0)), float(d.get("right", 0))
-        unit = d.get("unit", "ft")
-    except (TypeError, ValueError):
-        dl = dr = 0
-        unit = "ft"
-    if dl > 0 and dr > 0 and abs(dl - dr) > 0.05:
-        speed = 1125.0 if unit == "ft" else 343.0       # per second
-        ms = abs(dl - dr) / speed * 1000
-        near = "L" if dl < dr else "R"
-        far = "R" if near == "L" else "L"
-        b.set("io.delay_path", 0, "Delay the main outputs")
-        b.set("io.delay_unit", 0, "Show delay in milliseconds")
-        b.set(f"io.delay.{near}", round(ms / 0.02), f"Nearer speaker waits {ms:.2f} ms so both arrive together")
-        b.set(f"io.delay.{far}", 0, "Farther speaker: no delay")
-
-    # ---- measurement mic
     mic = a.get("mic", "no")
-    if mic != "no":
-        b.set("rta.phantom", 1 if mic == "phantom" else 0, "Power for the measurement mic")
-        b.set("rta.sens", 1, "Mic level input")
-        b.set("io.rta_input", 3, "Analyser listens to the RTA mic")
-        if purpose in ("hifi", "sub", "studio"):
-            b.manual.append("Room correction (AUTO EQ): put the mic where you sit, at ear height. On the unit "
-                            "press RTA, go to the AUTO EQ page and start it. It plays pink noise and adjusts "
-                            "the 31-band graphic EQ to flatten your room. Start with the volume low!")
+    if purpose in (*SPEAKER_USES, "measure") and mic in ("nophantom", "phantom"):
+        b.set("rta.phantom", int(mic == "phantom"), "Set +15 V mic power to match your answer")
+        b.set("rta.sens", 1, "Set the analyzer input to microphone level")
+        b.set("io.rta_input", 3, "Measure sound from the RTA mic")
+        if purpose in LISTENING:
+            b.manual.append("To try Auto EQ, save a baseline preset first. Put the measurement mic at ear height. "
+                            "Open RTA page 1 and select AEQ. Start with low playback volume and exclude bands "
+                            "below about 100 Hz. Review the graphic EQ curve before keeping it.")
+    elif purpose in LISTENING:
+        guide.append("For room correction, use a compatible measurement mic at your listening spot. "
+                     "Without a measurement, start with placement or small changes by ear.")
 
-    summary = {
-        "hifi": "Natural, protected sound for music listening.",
-        "sub": "Controlled bass and properly timed speakers.",
-        "live": "Feedback control, rumble cut and a safety limiter for microphones on a PA.",
-        "studio": "Flat and honest: only rumble cut and a safety limiter.",
-        "voice": "A clear, even, broadcast-style voice chain.",
-        "ham": "Transmit audio shaped to the SSB bandwidth with punch and peak control.",
-        "measure": "Analyser and meters set up; audio processing unchanged.",
-    }.get(purpose, "")
-    b.manual.append("When you're happy, save it as a preset so you can always get back to it: on the unit press "
-                    "MEMORY, choose a free slot and STORE.")
-    return Plan(title, summary, list(b.steps.values()), b.manual)
+    if b.steps and purpose != "measure":
+        b.manual.append("Listen at low volume after applying. If you like the result, use MEMORY to store it in a free preset slot.")
+    summary = ("Review what will be sent to the DEQ2496, then try the listening and setup steps."
+               if b.steps else "Your answers give you a setup guide. There are currently no settings to send.")
+    return Plan(title, summary, list(b.steps.values()), b.manual, guide)
 
 
 def summarize(steps: list[Step]) -> list[dict]:

@@ -40,16 +40,25 @@ A few words you'll see a lot:
 
 ## SETUP WIZARD: the easy way in
 
-Not sure where to start? Open **SETUP WIZARD**. It asks what you use the DEQ2496 for (home listening, subwoofer,
-live sound with microphones, studio monitors, voice, ham radio transmit audio, or just measuring) and a few simple
-questions, like how the sound comes in and whether your speakers are at different distances.
+Open **SETUP WIZARD** and pick what you are setting up. For music, home theater, studio monitors or a
+live PA, tell it what speakers and speaker-specific EQ you use, where the subwoofer connects and which signal passes through
+the DEQ2496. **Not sure** is fine. Follow **Start here** to check placement, speaker levels or the receiver
+before touching EQ.
 
-On the right you'll see **every change it will make and why**, before anything is sent. Press **Apply to unit**
-and the app first reads the unit's current settings, then sends the changes. If you don't like the result, press
-**Undo wizard** to put things back.
+The wizard explains the changes you can try. **Graphic EQ (GEQ)** uses fixed frequency sliders.
+**Parametric EQ (PEQ)** lets you choose the center frequency and how wide a range to change.
+A **compressor** brings louder sounds closer to quieter sounds. The **limiter** caps digital peaks.
+In a surround setup, speaker distances, center-channel level and subwoofer crossover usually belong in
+the receiver. If the receiver has front L/R pre-outs, the wizard can help you EQ those speakers before a separate
+amp or powered pair. The change can affect dialogue when the front pair creates the center image.
 
-Some things can only be done on the unit itself, such as the automatic room EQ with a measurement microphone.
-The wizard lists those steps for you underneath.
+Review **Settings to send** before pressing **Apply to unit**. The wizard keeps existing EQ by default.
+Choose a fresh starting point if you want the app to reset the graphic and parametric EQ and install
+its suggested filters. You can follow the setup guide without sending settings. If you apply changes,
+the app reads the current settings first for **Undo wizard**.
+
+The wizard also guides you through tasks done on the unit, such as trying Auto EQ with a compatible
+measurement microphone or assigning a feedback filter during a soundcheck.
 
 ---
 
@@ -64,8 +73,8 @@ The DEQ2496 can be controlled from any web browser on your home network, includi
 
 **The pairing code.** The first time a browser opens the page it asks for a code, so strangers on your network
 can't change your settings. If you don't know it, press **Show the code on the DEQ2496's screen**: the code
-appears on the unit's own display (only someone standing at the unit can read it) and stays there until you
-connect, or for up to a minute. It's also shown on the desktop
+appears on the unit's own display. It stays there until pairing succeeds or 60 seconds pass. Automatic LCD
+refresh pauses while the code is showing. It's also shown on the desktop
 app's REMOTE page and at the end of the server install. Your browser remembers it afterwards. To choose your own
 code on the server computer: `python -m deqctl.headless --set-code 1234`.
 
@@ -85,6 +94,22 @@ In the desktop app, you can choose a refresh interval of 1 to 5 seconds. On the 
 ---
 
 ## GEQ: Graphic EQ
+
+Use **Stereo** to send an edit to both sides. **Mixed L/R** means the app has different
+values for the two sides. Editing from Stereo makes the selected setting equal on both sides. The device's
+channel mode still determines whether its individual Left and Right controls are linked.
+
+Use **EQ starting curves** to preview a preset in Graphic EQ, Parametric EQ or Dynamic EQ.
+**Apply to both** replaces that module's current settings on both sides. GEQ and PEQ start with genre
+curves that shape the sound continuously. Dynamic EQ presets target peaks such as boomy bass or sharp
+consonants. Play your normal material and use the gain-reduction meter to set the threshold, the level
+where the cut starts. Use the DEQ2496's MEMORY menu to save a result you want to recall.
+
+The EQ Masters Graphic EQ presets use the site's 32 Hz to 16 kHz gain values. The app fills in the
+bands between them on a logarithmic frequency scale, extends the end values to 20 Hz and 20 kHz, and
+rounds to the DEQ2496's 0.5 dB steps. The preset preview links to the source table. The strongest preset
+has bands boosted by up to 8 dB, so allow enough headroom before applying it.
+
 
 **What it is:** 31 sliders, one for each slice of the sound, from deep bass (20 Hz) on the left to the highest treble (20 kHz) on the right. Push a slider up to make that slice louder, down to make it quieter, by up to 15 dB.
 
@@ -177,9 +202,37 @@ Not needed for normal hi-fi listening.
 
 ## BYPASS
 
-Switches individual modules off and on, per channel, so you can compare "with" and "without". The **hardware relay** physically connects input straight to output, which is what happens when the unit is switched off too.
+
+The **GEQ**, **PEQ**, and **DEQ** pages each have an **On** and **Off** switch for their own module.
+The PEQ switch also controls feedback cuts in the shared PEQ slots.
+With **Stereo Link**, each row on the BYPASS page has a **Bypass off** button to process audio and a
+**Bypass on** button to skip that module. **Whole unit** controls the relay for both channels. Use **Read from
+unit** to highlight the current settings. The app takes a single LCD capture for this check, and verifies each
+change on the display. In **Dual Mono**, use the **Left** and **Right** tabs.
 
 ---
+
+## WIDTH, FBD and DYNAMICS starting presets
+
+Use the **On** and **Off** buttons at the top of each page. WIDTH switches stereo imaging, and
+DYNAMICS has separate switches for compression or expansion and the limiter settings. On FBD,
+turn **Feedback search** off to stop detecting new feedback. Existing cuts can remain. Turn
+**Shared PEQ and feedback filters** off to bypass all of those filters together.
+
+Each page has **Starting presets** with a preview before applying. WIDTH offers natural, narrower, and
+slightly wider stereo. FBD offers presets for fixed or moving vocal microphones, with the PEQ/FBD slot it
+will replace shown in the preview. DYNAMICS offers gentle music compression, steadier speech, and a
+limiter-only option. Use the compressor's gain-reduction meter to judge the threshold for your source.
+
+## DISPLAY
+
+Open **DISPLAY** to show an RTA or meter view on the DEQ2496. Spectrum views include the standard
+analyzer, the rate and peak page, and a full-screen spectrum. Meter views include input, output,
+or digital/Aux peak and RMS, an SPL meter for the measurement mic, and a VU meter.
+
+Selecting a view captures the LCD once. Use **Refresh snapshot** for another reading. **RTA display level
+(MAX)** moves the top of the spectrum from 0 to −60 dB in 5 dB steps. Move right to make quieter signals
+more visible. The slider adjusts the scale for the current signal or measurement-mic source when the app knows which is selected.
 
 ## RTA: Real-time analyser
 

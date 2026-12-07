@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from . import protocol as P
-from .params import BY_ADDRESS, PARAMS, Param
+from .params import BY_ADDRESS, DISPLAY_VIEWS, PARAMS, Param
 from .transport import Transport
 
 Listener = Callable[[str, dict], None]
@@ -215,6 +215,70 @@ class DeviceClient:
         self._emit("screen", rows=rows)
         return rows
 
+    def _write_shared_setting(self, key: str, value: int):
+        for mode in (0, 1):
+            self._send_param(PARAMS[key], value, lrmode=mode)
+        self._set_cache(key, value, "app")
+        time.sleep(0.05)
+
+    def show_display(self, view: str, rta_level: int | None = None) -> list[list[int]]:
+        """Select a display, optionally set its RTA scale, and capture it once."""
+        if view not in DISPLAY_VIEWS:
+            raise ValueError(f"Unknown display view {view!r}")
+        if not self.connected or (self.identity and self.identity.bootloader):
+            raise DeviceError("Connect to the DEQ2496 in normal mode to choose a display.")
+        group, _, module, page, source = DISPLAY_VIEWS[view]
+        prefix = "rta" if group == "RTA" else "meter"
+        if rta_level is not None and (prefix != "rta" or type(rta_level) is not int or not 0 <= rta_level <= 12):
+            raise ValueError("Choose an RTA view and a display level from 0 to 12.")
+        with self._req_lock:
+            self._write_shared_setting("menu.select", module)
+            if rta_level is not None:
+                self._write_shared_setting("rta.autolevel", 0)
+                rta_source = self.values.get("io.rta_input")
+                if rta_source != 3:
+                    self._write_shared_setting("rta.upper", rta_level)
+                if rta_source in (None, 3):
+                    self._write_shared_setting("rta.upper_mic", rta_level)
+            self._write_shared_setting(f"{prefix}.page", page)
+            if source is not None:
+                self._write_shared_setting("meter.source", source)
+            return self.screenshot()
+
+    def read_bypass_status(self) -> dict:
+        """Open the bypass menu and take one LCD reading."""
+        with self._req_lock:
+            self._send_param(PARAMS["menu.select"], 7, lrmode=1)
+            time.sleep(0.15)
+            return P.bypass_status_from_lcd(self.screenshot())
+
+    def set_stereo_bypass(self, enabled: bool, module: str | None = None) -> dict:
+        """Set one module or the relay in Stereo Link and verify its LCD state."""
+        if module is not None and module not in P.BYPASS_MODULES:
+            raise ValueError("Unknown bypass module")
+
+        def get_state(status):
+            return status["active"] if module is None else status["modules"].get(module)
+
+        with self._req_lock:
+            status = self.read_bypass_status()
+            current = get_state(status)
+            if module is not None and status["active"] is True:
+                raise DeviceError("Turn whole-unit bypass off before changing a module.")
+            if current is None:
+                raise DeviceError("Stereo Link bypass status is unavailable. Check the BYPASS display on the unit.")
+            keys = [f"byp.{module or 'relay'}.{side}" for side in ("L", "R")]
+            if current != enabled:
+                for key in keys:
+                    self._send_param(PARAMS[key], int(enabled), lrmode=1)
+                time.sleep(0.15)
+                status = P.bypass_status_from_lcd(self.screenshot())
+                if get_state(status) != enabled:
+                    raise DeviceError("The unit did not confirm the requested bypass state.")
+            for key in keys:
+                self._set_cache(key, int(enabled), "device")
+            return status
+
     def read_preset(self, slot: int, timeout: float = 3.0) -> P.Preset:
         r = self.request(P.build(P.CMD_READ_PRESET, bytes([slot]), self.device_id), P.CMD_WRITE_PRESET, timeout)
         return P.parse_preset(r)
@@ -232,9 +296,51 @@ class DeviceClient:
             self._pending[key] = raw
             self._pend_cv.notify()
 
-    def _send_param(self, prm: Param, raw: int):
+    def set_stereo_params(self, values: dict[str, int]) -> dict[str, int]:
+        """Apply the same values to paired controls in the hardware's current channel mode."""
+        changes = []
+        for key, raw in values.items():
+            left = PARAMS.get(f"{key}.L")
+            right = PARAMS.get(f"{key}.R")
+            if not left or not right or left.danger or right.danger:
+                raise ValueError(f"{key} is not a writable stereo pair")
+            value = left.clamp(int(raw))
+            changes.append((left, right, value))
+
+        updated = {}
+        with self._req_lock:
+            for left, right, value in changes:
+                # The mode byte addresses the current edit mode. Match either mode
+                # without changing the hardware's channel configuration.
+                for lrmode in (0, 1):
+                    for prm in (left, right):
+                        self._send_param(prm, value, lrmode=lrmode)
+                for prm in (left, right):
+                    self._set_cache(prm.key, value, "app")
+                    updated[prm.key] = value
+                if len(changes) > 1:
+                    time.sleep(0.01)
+        return updated
+
+    def apply_module_preset(self, module: str, name: str) -> str:
+        from .module_presets import MODULE_PRESETS
+
+        preset = MODULE_PRESETS.get(module, {}).get(name)
+        if preset is None:
+            raise ValueError("Unknown module preset")
+        if not self.connected or (self.identity and self.identity.bootloader):
+            raise DeviceError("Connect to the DEQ2496 in normal mode before applying a preset.")
+        with self._req_lock:
+            for key, value in preset["values"].items():
+                if key in PARAMS:
+                    self._write_shared_setting(key, value)
+                else:
+                    self.set_stereo_params({key: value})
+        return preset["name"]
+
+    def _send_param(self, prm: Param, raw: int, *, lrmode: int | None = None):
         val = bytes([raw]) if prm.length == 1 else P.to14(raw)
-        lr = self.lrmode if prm.module < 7 else 0
+        lr = (self.lrmode if prm.module <= 7 else 0) if lrmode is None else lrmode
         self.send_raw(P.build(P.CMD_WRITE_VALUE, bytes([prm.module, lr, prm.offset, prm.length]) + val,
                               self.device_id))
         if prm.key == "util.midi_ch":

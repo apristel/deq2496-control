@@ -33,13 +33,21 @@ Every request may carry an `id`; the reply echoes it:
 | `identify` | | `text`, `bootloader`, `device_id` |
 | `set_param` | `key`, `value` (raw int), `confirm` (needed for `danger` params) | `key`, `value`, `display` |
 | `set_params` | `values: {key: raw}` (danger params are skipped) | `true` |
+| `eq_profiles` | | Starter curves grouped by `geq`, `peq` and `deq`. Each has `name`, `description`, `preview`, and stereo parameter `values`. Imported curves include a `source` URL. |
+| `module_presets` | | Starter presets grouped by `width`, `fbd` and `dyn` |
+| `apply_module_preset` | `module`, `preset` ID | Applies the selected starter settings and returns its name |
+| `set_stereo_params` | `values: {base_key: raw}`, e.g. `{"geq.gain.1": 30}` | Both channel keys and their new raw values |
 | `program` | `number` 0-64 | `true` |
+| `display_views` | | List of RTA and meter views with `id`, `group` and `label` |
+| `show_display` | `view` ID, optional `rta_level` (0–12, each step is −5 dB) for RTA views | Selects the view on the unit and returns one snapshot in the same format as `screenshot` |
 | `screenshot` | | `width` 320, `height` 80, `data`: base64 of 3200 bytes, 1 bit per pixel, MSB = leftmost, 1 = dark pixel |
+| `bypass_status` | | `active` is whole-unit bypass from one LCD capture (`null` for an unrecognized display). `modules` gives the visible Stereo Link module bypass states. |
+| `stereo_bypass` | `active` (boolean), optional `module` (geq, peq, deq, dyn, width, limit) | Same as `bypass_status`, verified after setting both channels. Omit `module` to control the whole unit. |
 | `lcd_message` | `text` | `true` (shows text on the unit, writes nothing) |
 
 | `formats` | | `keys: {key: fid}`, `tables: {fid: [display strings for min..max]}` (numeric params) |
-| `wizard_questions` | `answers` | questions visible for these answers |
-| `wizard_plan` | `answers` | `title`, `summary`, `steps` [{key, value, display, label, why}], `rows` (folded), `manual` |
+| `wizard_questions` | `answers` | questions visible for these answers, with optional section headings and a refresh flag |
+| `wizard_plan` | `answers` | `title`, `summary`, `steps` [{key, value, display, label, why}], `rows` (folded), `guidance` (setup and listening tips), `manual` (tasks on the unit) |
 | `wizard_apply` | `answers` | `applied`, `snapshot` (edit buffer read first for undo) |
 | `wizard_undo` | | text |
 | `live` | `on`, `interval` | server-side LCD polling (headless server) |

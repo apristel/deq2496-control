@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .params import BYPASS_MODULES
+
 MFR = bytes([0x00, 0x20, 0x32])  # Behringer
 MODEL_DEQ2496 = 0x12
 DEVICE_ANY = 0x7F
@@ -350,6 +352,46 @@ def inspect_syx(raw: bytes) -> tuple[FirmwareInfo, list[bytes]]:
             continue
         blocks[blk] = block_coder(blk, b"".join(parts))
     return FirmwareInfo(blocks, msgs, len(sub), bad, incomplete, other), allmsgs
+
+
+def stereo_bypass_from_lcd(rows: list[list[int]]) -> bool | None:
+    """Read the two Stereo Link BYPASS ALL buttons from a 320×80 LCD capture.
+
+    This layout was verified on firmware 2.5. Other screens or layouts are unknown.
+    """
+    def pixels(x: int, y: int, width: int, height: int) -> tuple[int, ...]:
+        return tuple(int("".join(map(str, row[x:x + width])), 2) for row in rows[y:y + height])
+
+    if len(rows) != 80 or any(len(row) != 320 for row in rows):
+        return None
+    # The screen title is BYP 1. Both right-side buttons say BYPASS ALL.
+    if pixels(4, 4, 33, 7) != (0x180E7E603, 0x19E67E679, 0x19E73CE7C, 0x19E799E7C,
+                                 0x180FC3E79, 0x19E7E7E03, 0x19E7E7E7F):
+        return None
+    label = (0x79178E3CF, 0x44A451410, 0x78479F38E, 0x444411041, 0x78441179E)
+    all_label = (0x0E410000, 0x11410000, 0x1F410000, 0x11410000, 0x117DF000)
+    for active in (False, True):
+        mask = (1 << 35) - 1 if active else 0
+        if all(pixels(282, y + dy, 35, 5) == tuple(line ^ mask for line in expected)
+               for y in (6, 58) for dy, expected in ((0, label), (9, all_label))):
+            return active
+    return None
+
+
+def bypass_status_from_lcd(rows: list[list[int]]) -> dict:
+    """Report the Stereo Link relay and visible module states from one capture."""
+    active = stereo_bypass_from_lcd(rows)
+    modules = {}
+    if active is False:
+        # The 2.5 Stereo Link display draws a cross inside a bypassed module's box.
+        # Read the top two diagonals and both borders, clear of the text and icons.
+        for x, module in zip(range(48, 239, 38), BYPASS_MODULES):
+            edge = tuple(int("".join(map(str, rows[y][x:x + 32])), 2) for y in (20, 21, 22, 51))
+            if edge == (0xFFFFFFFF, 0x80000001, 0x80000001, 0xFFFFFFFF):
+                modules[module] = False
+            elif edge == (0xFFFFFFFF, 0xE0000007, 0xF000000F, 0xFFFFFFFF):
+                modules[module] = True
+    return {"active": active, "modules": modules}
 
 
 # ---------------------------------------------------------------- LCD screenshot

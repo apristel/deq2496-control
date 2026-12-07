@@ -1,6 +1,7 @@
 import os
 import sys
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,7 +11,7 @@ from deqctl import protocol as P                     # noqa: E402
 from deqctl.device import DeviceClient, DeviceError   # noqa: E402
 from deqctl.params import PARAMS                       # noqa: E402
 from deqctl.simulator import SimulatedDEQ2496          # noqa: E402
-from deqctl.transport import SimTransport              # noqa: E402
+from deqctl.transport import SimTransport, list_ports              # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 
@@ -20,6 +21,28 @@ def client(bootloader=False):
     c = DeviceClient()
     c.connect(SimTransport(sim, realtime=False))
     return c, sim
+
+
+
+@pytest.mark.parametrize("failed_port", ["MidiIn", "MidiOut"])
+def test_list_ports_without_midi_backend(monkeypatch, failed_port):
+    class MidiSystemError(Exception):
+        pass
+
+    def unavailable():
+        raise MidiSystemError("MIDI sequencer unavailable")
+
+    closed = []
+    rtmidi = SimpleNamespace(
+        MidiIn=lambda: SimpleNamespace(delete=lambda: closed.append("MidiIn")),
+        MidiOut=lambda: SimpleNamespace(delete=lambda: closed.append("MidiOut")),
+        SystemError=MidiSystemError,
+    )
+    setattr(rtmidi, failed_port, unavailable)
+    monkeypatch.setitem(sys.modules, "rtmidi", rtmidi)
+
+    assert list_ports() == ([], [])
+    assert closed == (["MidiIn"] if failed_port == "MidiOut" else [])
 
 
 def test_seven_eight_roundtrip():

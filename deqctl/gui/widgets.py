@@ -187,6 +187,17 @@ class ParamControl(QWidget):
         finally:
             self._mute = False
 
+    def set_stereo_values(self, left: int, right: int):
+        self.set_value(left)
+        if left != right:
+            if isinstance(self.w, QComboBox):
+                self.w.blockSignals(True)
+                self.w.setPlaceholderText("Mixed L/R")
+                self.w.setCurrentIndex(-1)
+                self.w.blockSignals(False)
+            else:
+                self.value.setText("Mixed L/R")
+
     def mouseDoubleClickEvent(self, e):
         self._user(self.prm.default)
         self.set_value(self.prm.default)
@@ -236,6 +247,11 @@ class BandSlider(QWidget):
         self.s.setValue(60 - raw)
         self.val.setText(f"{15 - raw * 0.5:+.1f}".replace("+0.0", "0.0"))
         self._mute = False
+
+    def set_stereo_values(self, left: int, right: int):
+        self.set_value(left)
+        if left != right:
+            self.val.setText("L/R")
 
     def mouseDoubleClickEvent(self, e):
         self.s.setValue(30)

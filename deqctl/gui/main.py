@@ -75,7 +75,7 @@ class HelpPage(pages.Page):
 
 class MainWindow(QMainWindow):
     NAV = [
-        ("DEVICE", pages.HomePage), ("SETUP WIZARD", pages.WizardPage), ("GEQ", pages.GeqPage), ("PEQ", pages.PeqPage), ("DEQ", pages.DeqPage),
+        ("DEVICE", pages.HomePage), ("DISPLAY", pages.DisplayPage), ("SETUP WIZARD", pages.WizardPage), ("GEQ", pages.GeqPage), ("PEQ", pages.PeqPage), ("DEQ", pages.DeqPage),
         ("WIDTH", pages.WidthPage), ("DYNAMICS", pages.DynPage), ("I/O", pages.IoPage),
         ("FBD", pages.FbdPage), ("BYPASS", pages.BypassPage), ("RTA", pages.RtaPage),
         ("METER", pages.MeterPage), ("MEMORY", pages.MemoryPage), ("UTILITY", pages.UtilityPage),
@@ -95,6 +95,11 @@ class MainWindow(QMainWindow):
         self.bridge.event.connect(self._on_event)
         self.bridge.flash.connect(lambda p: None)
         self.controls: dict[str, list] = {}
+        self.stereo_controls = {}
+        self._stereo_pending = {}
+        self._stereo_timer = QTimer(self)
+        self._stereo_timer.setSingleShot(True)
+        self._stereo_timer.timeout.connect(self._flush_stereo)
         self._live_hold = 0
         self._shot_busy = False
         self.last_rows = None
@@ -182,9 +187,42 @@ class MainWindow(QMainWindow):
         self.controls.setdefault(ctl.prm.key, []).append(ctl)
         ctl.changed.connect(self.set_param)
 
+    def register_stereo(self, ctl):
+        base = ctl.prm.key[:-2]
+        self.stereo_controls.setdefault(base, []).append(ctl)
+        ctl.changed.connect(lambda _, raw: self._queue_stereo(base, raw))
+        self._refresh_stereo(base)
+
+    def _queue_stereo(self, base, value):
+        self._stereo_pending[base] = value
+        self._stereo_timer.start(40)
+
+    def _flush_stereo(self):
+        pending, self._stereo_pending = self._stereo_pending, {}
+        if pending:
+            self.apply_stereo(pending)
+
+    def _refresh_stereo(self, base):
+        for ctl in self.stereo_controls.get(base, []):
+            left = self.client.values.get(base + ".L", ctl.prm.default)
+            right = self.client.values.get(base + ".R", ctl.prm.default)
+            ctl.set_stereo_values(left, right)
+
     def _update_controls(self, key, value):
         for c in self.controls.get(key, []):
             c.set_value(value)
+        if key.endswith((".L", ".R")):
+            self._refresh_stereo(key[:-2])
+
+    def apply_stereo(self, values, on_done=None):
+        for base in values:
+            self._stereo_pending.pop(base, None)
+        if not self.client.connected:
+            for base, raw in values.items():
+                for side in ("L", "R"):
+                    self.set_param(f"{base}.{side}", raw)
+            return
+        run_bg(self.client.set_stereo_params, values, on_done=on_done, on_error=lambda msg: error(self, msg))
 
     # ------------------------------------------------------------ actions
     def status(self, text: str):
@@ -288,6 +326,9 @@ class MainWindow(QMainWindow):
         self.timer.start(int(text.split()[0]) * 1000)
 
     def _poll_screen(self):
+        remote = self.pages["REMOTE"].server
+        if remote is not None and remote.showing_code:
+            return
         if self.live.isChecked() and self.client.connected and not self._live_hold \
                 and self.client.identity and not self.client.identity.bootloader:
             self.grab_screen()
@@ -301,12 +342,15 @@ class MainWindow(QMainWindow):
     def _on_event(self, kind, p):
         if kind == "param":
             self._update_controls(p["key"], p["value"])
+            if p["key"] in ("rta.upper", "rta.upper_mic", "io.rta_input"):
+                self.pages["DISPLAY"].sync_level()
             if p.get("source") == "device":
                 self.status(f"From unit: {PARAMS[p['key']].label} {PARAMS[p['key']].channel} = {p['display']}")
         elif kind == "screen":
             self.last_rows = p["rows"]
             self.lcd.set_rows(p["rows"])
             self.pages["DEVICE"].big_lcd.set_rows(p["rows"])
+            self.pages["DISPLAY"].preview.set_rows(p["rows"])
         elif kind == "identity":
             mode = "BOOTLOADER" if p["bootloader"] else "running"
             txt = f"● {p['text']}  ·  ID {p['device_id']}  ·  {mode}"

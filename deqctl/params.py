@@ -20,6 +20,20 @@ MODULES = {
     7: "BYPASS", 8: "UTILITY", 9: "RTA", 11: "MEMORY", 12: "METER", 127: "MENU",
 }
 
+# group, label, module, page, optional meter source
+DISPLAY_VIEWS = {
+    "rta-spectrum": ("RTA", "Spectrum", 9, 1, None),
+    "rta-rate-peak": ("RTA", "Rate and peak", 9, 2, None),
+    "rta-full": ("RTA", "Full-screen spectrum", 9, 3, None),
+    "meter-input": ("Meters", "Input peak / RMS", 12, 1, 0),
+    "meter-output": ("Meters", "Output peak / RMS", 12, 1, 1),
+    "meter-digital": ("Meters", "Digital / Aux peak / RMS", 12, 1, 2),
+    "meter-spl": ("Meters", "SPL meter", 12, 2, None),
+    "meter-vu": ("Meters", "VU meter", 12, 3, None),
+}
+
+BYPASS_MODULES = ("geq", "peq", "deq", "dyn", "width", "limit")
+
 GEQ_BANDS = ["20", "25", "31.5", "40", "50", "63", "80", "100", "125", "160", "200", "250",
              "315", "400", "500", "630", "800", "1k", "1.25k", "1.6k", "2k", "2.5k", "3.15k",
              "4k", "5k", "6.3k", "8k", "10k", "12.5k", "16k", "20k"]
@@ -174,7 +188,7 @@ def _build():
     _add(Param("deq.page", 2, 0, "Page on unit", 1, 3, group=g))
     _add(Param("deq.select", 2, 2, "Selected band", 0, 5,
                choices=["L1", "L2", "L3", "R1", "R2", "R3"], group=g))
-    _lr(2, "deq.mgain", "Make-up gain", 3, 6, 0, 60, n=3, fmt=lambda r: fmt_db(-15 + r * 0.5), group=g, default=30)
+    _lr(2, "deq.mgain", "Make-up gain", 3, 6, 0, 60, n=3, fmt=gain15, group=g, default=30)
     _lr(2, "deq.thresh", "Threshold", 9, 12, 0, 60, n=3, fmt=neg_db, group=g)
     _lr(2, "deq.ratio", "Ratio", 15, 18, 0, 10, n=3, choices=DEQ_RATIO, group=g)
     _lr(2, "deq.attack", "Attack", 21, 27, 0, 200, step=2, n=3, length=2, fmt=log_ms(0, 200, 200), group=g)
@@ -250,7 +264,7 @@ def _build():
 
     # ---------------- BYPASS (module 7)
     g = "BYPASS"
-    bypass_mods = ["GEQ", "PEQ", "DEQ", "WIDTH", "DYN", "LIMIT"]
+    bypass_mods = [module.upper() for module in BYPASS_MODULES]
     _add(Param("byp.select", 7, 0, "Selected module", 0, 5, choices=bypass_mods, group=g))
     for i, m in enumerate(bypass_mods):
         _add(Param(f"byp.{m.lower()}.L", 7, 1 + i, f"Bypass {m} L", 0, 1, choices=OFF_ON, group=g, channel="L", index=i))

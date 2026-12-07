@@ -65,6 +65,8 @@ class ApiServer:
         self._thread: threading.Thread | None = None
         self._server = None
         self._clients: set = set()
+        self._code_task = None
+        self._code_requesters = set()
         self._started = threading.Event()
         self.error: str | None = None
         self.on_clients_changed = lambda n: None
@@ -92,6 +94,9 @@ class ApiServer:
                 t = getattr(self, "_poll_task", None)
                 if t:
                     t.cancel()
+                if self._code_task and not self._code_task.done():
+                    self._code_task.cancel()
+                    await asyncio.gather(self._code_task, return_exceptions=True)
                 self._server.close()
                 await self._server.wait_closed()
             fut = asyncio.run_coroutine_threadsafe(_close(), self._loop)
@@ -108,6 +113,7 @@ class ApiServer:
         from websockets.asyncio.server import serve
         self._loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self._loop)
+        self._code_lock = asyncio.Lock()
 
         async def main():
             try:
@@ -177,12 +183,12 @@ class ApiServer:
                     continue
                 rid, cmd = msg.get("id"), msg.get("cmd")
                 if not authed and cmd == "show_code":
-                    await ws.send(json.dumps({"id": rid, **await self._show_code()}))
+                    await ws.send(json.dumps({"id": rid, **await self._show_code(ws)}))
                     continue
                 if not authed:
                     if cmd == "auth" and secrets.compare_digest(str(msg.get("token", "")), self.token):
                         authed = True
-                        if getattr(self, "_code_paired", None):
+                        if self.showing_code and (ws in self._code_requesters or msg.get("manual") is True):
                             self._code_paired.set()
                         self._clients.add(ws)
                         self.on_clients_changed(len(self._clients))
@@ -202,44 +208,65 @@ class ApiServer:
                 self.on_clients_changed(len(self._clients))
 
     SHOW_CODE_SECONDS = 60
-    SHOW_CODE_REFRESH = 3.0
+    SHOW_CODE_REFRESH = 1.5
 
-    async def _show_code(self) -> dict:
-        """Put the pairing code on the DEQ2496's own LCD, so only someone who can see the
-        unit can pair. Uses the firmware-update text block (0xFF00): it writes nothing to flash.
-        The text is re-sent every few seconds until a browser pairs or a minute passes."""
-        c = self.client
-        if getattr(self, "_code_task", None) and not self._code_task.done():
-            return {"ok": True, "result": "already showing on the unit"}
-        if not c.connected or c.flashing or (c.identity and c.identity.bootloader):
-            return {"ok": False, "error": "the DEQ2496 isn't connected, so the code can't be shown on it"}
-        self._code_paired = asyncio.Event()
-        self._code_task = asyncio.ensure_future(self._code_loop())
-        return {"ok": True, "result": f"showing on the unit for up to {self.SHOW_CODE_SECONDS} s"}
+    @property
+    def showing_code(self) -> bool:
+        return self._code_task is not None and not self._code_task.done()
 
-    async def _code_loop(self):
+    async def _show_code(self, ws) -> dict:
+        """Show the code on the unit's LCD without writing it to flash."""
+        async with self._code_lock:
+            if self.showing_code:
+                self._code_requesters.add(ws)
+                return {"ok": True, "result": "already showing on the unit"}
+            c = self.client
+            if not c.connected or c.flashing or (c.identity and c.identity.bootloader):
+                return {"ok": False, "error": "the DEQ2496 isn't connected, so the code can't be shown on it"}
+            text = f"PAIRING CODE: {self.token}"
+            try:
+                await asyncio.to_thread(c.set_lcd_message, text)
+            except Exception:
+                return {"ok": False, "error": "could not show the pairing code on the DEQ2496"}
+            self._code_requesters = {ws}
+            self._code_paired = asyncio.Event()
+            self._code_task = asyncio.create_task(self._code_loop(text))
+            return {"ok": True, "result": f"showing on the unit for up to {self.SHOW_CODE_SECONDS} s"}
+
+    async def _code_loop(self, text):
         c = self.client
-        end = time.time() + self.SHOW_CODE_SECONDS
-        while time.time() < end and not self._code_paired.is_set():
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.SHOW_CODE_SECONDS
+        try:
+            while not self._code_paired.is_set():
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    break
+                try:
+                    await asyncio.wait_for(self._code_paired.wait(), min(remaining, self.SHOW_CODE_REFRESH))
+                except asyncio.TimeoutError:
+                    if loop.time() < deadline and c.connected and not c.flashing:
+                        try:
+                            await asyncio.to_thread(c.set_lcd_message, text)
+                        except Exception:
+                            pass
             if c.connected and not c.flashing:
                 try:
-                    await asyncio.to_thread(c.set_lcd_message, f"PAIRING CODE: {self.token}")
+                    message = "PAIRED" if self._code_paired.is_set() else "PAIRING TIMED OUT"
+                    await asyncio.to_thread(c.set_lcd_message, message)
                 except Exception:
                     pass
-            try:
-                await asyncio.wait_for(self._code_paired.wait(), self.SHOW_CODE_REFRESH)
-            except asyncio.TimeoutError:
-                pass
-        if c.connected and not c.flashing:
-            try:   # replace the code so it doesn't linger on screen
-                msg = "PAIRED" if self._code_paired.is_set() else "PAIRING TIMED OUT"
-                await asyncio.to_thread(c.set_lcd_message, msg)
-            except Exception:
-                pass
+        finally:
+            self._code_requesters.clear()
 
     async def _dispatch(self, cmd: str, msg: dict):
         c = self.client
         run = asyncio.to_thread
+        if self.showing_code and (
+            cmd in ("screenshot", "show_display", "bypass_status", "stereo_bypass", "lcd_message")
+            or (cmd == "set_param" and msg.get("key") == "menu.select")
+        ):
+            raise RuntimeError("The unit is showing a pairing code. Try again after pairing or when the minute is up.")
         if cmd == "info":
             return self._info()
         if cmd == "schema":
@@ -254,6 +281,9 @@ class ApiServer:
                 if fid not in tables:
                     tables[fid] = [p.display(v) for v in range(p.lo, p.hi + 1)]
             return {"keys": keys, "tables": tables}
+        if cmd in ("eq_profiles", "geq_profiles"):
+            from .eq_profiles import CATALOG
+            return CATALOG if cmd == "eq_profiles" else CATALOG["geq"]
         if cmd == "values":
             return c.values
         if cmd == "identify":
@@ -272,12 +302,33 @@ class ApiServer:
                 if k in PARAMS and not PARAMS[k].danger:
                     await run(c.set_param, k, int(v))
             return True
+        if cmd == "module_presets":
+            from .module_presets import public_presets
+            return public_presets()
+        if cmd == "apply_module_preset":
+            return await run(c.apply_module_preset, msg["module"], msg["preset"])
+        if cmd == "set_stereo_params":
+            values = msg["values"]
+            if not isinstance(values, dict):
+                raise ValueError("values must contain stereo parameter names and values")
+            return await run(c.set_stereo_params, values)
         if cmd == "program":
             await run(c.program_change, int(msg["number"]))
             return True
-        if cmd == "screenshot":
-            rows = await run(c.screenshot)
+        if cmd == "display_views":
+            from .params import DISPLAY_VIEWS
+            return [{"id": name, "group": view[0], "label": view[1]} for name, view in DISPLAY_VIEWS.items()]
+        if cmd in ("screenshot", "show_display"):
+            rows = await run(c.show_display, msg["view"], msg.get("rta_level")) if cmd == "show_display" \
+                else await run(c.screenshot)
             return {"width": 320, "height": 80, "format": "1bpp-msb-first, 1=dark", "data": pack_rows(rows)}
+        if cmd == "bypass_status":
+            return await run(c.read_bypass_status)
+        if cmd == "stereo_bypass":
+            active = msg.get("active")
+            if not isinstance(active, bool):
+                raise ValueError("active must be true or false")
+            return await run(c.set_stereo_bypass, active, msg.get("module"))
         if cmd == "lcd_message":
             await run(c.set_lcd_message, str(msg["text"])[:60])
             return True
@@ -291,6 +342,8 @@ class ApiServer:
         if cmd == "wizard_apply":
             from . import wizard
             plan = wizard.build_plan(msg.get("answers") or {})
+            if not plan.steps:
+                return {"applied": 0, "snapshot": False}
             self._undo = await run(wizard.apply_plan, c, plan)
             return {"applied": len(plan.steps), "snapshot": self._undo.get("preset") is not None}
         if cmd == "wizard_undo":
@@ -337,7 +390,7 @@ class ApiServer:
             await asyncio.sleep(self.live["interval"] if self.live["on"] else 1.0)
             c = self.client
             if not (self.live["on"] and self._clients and c.connected and not c.flashing
-                    and c.identity and not c.identity.bootloader):
+                    and c.identity and not c.identity.bootloader and not self.showing_code):
                 continue
             try:
                 await asyncio.to_thread(c.screenshot)
