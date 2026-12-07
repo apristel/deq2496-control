@@ -91,7 +91,7 @@ def test_incoming_knob_updates_cache():
 def test_presets():
     c, sim = client()
     p0 = c.read_preset(0)
-    assert p0.length == 640 and p0.title == "EDIT BUFFE"
+    assert p0.length == 337 and p0.title == "INITIAL DATA"
     with pytest.raises(TimeoutError):
         c.read_preset(5, timeout=0.3)
     c.write_preset(p0, 7)

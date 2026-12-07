@@ -27,8 +27,9 @@ class SimulatedDEQ2496:
         self.log: list[bytes] = []
         self._lock = threading.Lock()
         rnd = random.Random(2496)
-        body = bytes(rnd.randrange(0, 128) for _ in range(640))
-        self.presets: dict[int, bytes] = {0: body + b"EDIT BUFFE"}
+        body = bytes(rnd.randrange(0, 128) for _ in range(337))
+        # real unit (fw 2.5): slot 0 = 349-byte record titled "INITIAL DATA"
+        self.presets: dict[int, bytes] = {0: body + b"INITIAL DATA"}
         # a demo logo so "flash then look" works
         self.flash[P.LOGO_ADDRESS:P.LOGO_ADDRESS + 3200] = bytes(3200)
 
@@ -67,7 +68,7 @@ class SimulatedDEQ2496:
             slot = p.data[0] if p.data else 0
             body = self.presets.get(slot)
             if body is not None:
-                n = len(body) - 10
+                n = len(body) - 12
                 self._reply(P.CMD_WRITE_PRESET, bytes([slot]) + P.to14(n) + body)
         elif c == P.CMD_WRITE_PRESET:
             slot = p.data[0]

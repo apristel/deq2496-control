@@ -458,7 +458,7 @@ class PresetsPage(Page):
             out = {}
             for i in range(65):
                 try:
-                    out[i] = self.app.client.read_preset(i, timeout=1.2 if i == 0 else 0.6)
+                    out[i] = self.app.client.read_preset(i, timeout=1.5 if i == 0 else 1.0)
                 except TimeoutError:
                     pass
                 self.app.bridge.progress.emit("presets", i + 1)

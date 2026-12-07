@@ -65,7 +65,7 @@ def main(argv=None):
             found = []
             for i in range(65):
                 try:
-                    found.append(c.read_preset(i, timeout=1.2 if i == 0 else 0.6))
+                    found.append(c.read_preset(i, timeout=1.5 if i == 0 else 1.0))
                 except TimeoutError:
                     pass
             print(f"presets: {[(p.slot, p.title, p.length) for p in found]}")
