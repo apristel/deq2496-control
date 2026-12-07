@@ -76,7 +76,9 @@ logos or firmware and writing presets are only possible in the desktop app.
 
 ## The screen mirror
 
-The orange box at the top is a live copy of the DEQ2496's own display. Over MIDI a full screen takes a bit over a second to arrive, so it refreshes every 1 to 5 seconds (you choose). Turn **Live screen** off if you don't need it. On the DEVICE page you can save the screen as a picture or copy it.
+Click the orange LCD in the web interface to capture the DEQ2496's display once. On a headless server, **Live screen** starts off each time the service starts. Turn it on to refresh automatically.
+
+In the desktop app, you can choose a refresh interval of 1 to 5 seconds. On the DEVICE page you can save the screen as a picture or copy it.
 
 **Show menu on unit** buttons switch the unit's own display to that section, so you can watch what you change.
 

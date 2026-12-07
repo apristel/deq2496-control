@@ -88,9 +88,13 @@ def test_headless_web_and_wizard():
                             return r
                 r = await call(cmd="show_code")          # before connecting: refused
                 assert not r["ok"]
-                assert (await call(cmd="auth", token="654321"))["ok"]
+                r = await call(cmd="auth", token="654321")
+                assert r["ok"] and r["result"]["live"]["on"] is False
                 r = await call(cmd="connect", sim=True)
                 assert r["ok"] and r["result"]["text"] == "DEQ2496 V 2.5"
+                r = await call(cmd="screenshot")
+                assert r["ok"] and len(r["result"]["data"]) > 4000
+                assert (await call(cmd="info"))["result"]["live"]["on"] is False
                 async with connect("ws://127.0.0.1:18766/ws") as ws2:   # unpaired client
                     await ws2.send(json.dumps({"id": 1, "cmd": "show_code"}))
                     assert json.loads(await ws2.recv())["ok"]

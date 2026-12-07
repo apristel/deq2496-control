@@ -57,7 +57,7 @@ async function auth(code) {
     showInfo();
     buildNav();
     go(location.hash.slice(1) || "device");
-    $("#live").checked = info.live ? info.live.on : true;
+    $("#live").checked = info.live?.on ?? false;
   } catch (e) {
     $("#login").classList.remove("hidden");
     $("#loginErr").textContent = code ? "That code didn't work." : "";

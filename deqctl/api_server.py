@@ -54,10 +54,10 @@ class ApiServer:
                  serve_web: bool = True, manage_connection: bool = False, poll_screen: bool = False):
         """serve_web: also serve the browser UI over plain HTTP on the same port.
         manage_connection: let clients pick MIDI ports / connect (headless server).
-        poll_screen: grab the unit's LCD periodically while clients are connected (headless server)."""
+        poll_screen: allow connected clients to opt in to periodic LCD grabs (headless server)."""
         self.client = client
         self.serve_web, self.manage_connection, self.poll_screen = serve_web, manage_connection, poll_screen
-        self.live = {"on": True, "interval": 2.0}
+        self.live = {"on": not poll_screen, "interval": 2.0}
         self._undo = None
         self.host, self.port = host, port
         self.token = token or f"{secrets.randbelow(10 ** 6):06d}"
