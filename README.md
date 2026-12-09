@@ -20,6 +20,26 @@ orange-on-black look that matches the unit's LCD.
 * **Simulator**: a virtual DEQ2496 so everything can be tried without hardware.
 * **Help**: plain-language guide to every DEQ2496 feature (`docs/HELP.md`, also inside the app).
 
+## Screenshots
+
+All captured against the built-in simulator.
+
+![Graphic EQ](docs/screenshots/geq.png)
+
+| Setup wizard | Parametric EQ |
+|---|---|
+| ![Setup wizard](docs/screenshots/setup-wizard.png) | ![Parametric EQ](docs/screenshots/peq.png) |
+| **Dynamics** | **Presets** |
+| ![Dynamics](docs/screenshots/dynamics.png) | ![Presets](docs/screenshots/presets.png) |
+| **Boot logo studio** | **MIDI lab** |
+| ![Boot logo studio](docs/screenshots/boot-logo.png) | ![MIDI lab](docs/screenshots/midi-lab.png) |
+
+Web UI (served by the headless server or the REMOTE page), in a desktop browser and on a phone:
+
+| Desktop browser | Phone |
+|---|---|
+| ![Web UI](docs/screenshots/web-desktop.png) | <img src="docs/screenshots/web-phone.png" alt="Web UI on a phone" width="300"> |
+
 ## Safety
 
 Flash addresses `0x0000-0x3FFF` hold the bootloader, the only thing that can't be recovered over MIDI.
